@@ -22,6 +22,7 @@ from .fitwriter import tags_for
 from .model import Activity, HrSession, RideFile
 
 MIN_OVERLAP = 0.5  # share of the shorter of the two that must overlap to count as a match
+TRIM_MINUTES = 30  # belt-on time beyond a named class before the extra is dropped
 MIN_GAP_MINUTES = 7  # belt-on time outside the matched activities worth a look (a 2K row is ~8 min)
 MIN_GAP_SAMPLES = 5
 
@@ -151,6 +152,17 @@ def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this sessi
         if not s.activity.strip():
             s.activity = "Myzone workout"
         note = f"; timetable: {c.label}{' (estimated)' if c and c.estimated else ''}" if c else ""
+        if c and c.minutes and tt.title_score(s.activity, c) > 0:
+            # The belt stayed on well past the class it names (1 Feb: 2 hours for a 1-hour
+            # BodyPump): keep the class, give or take a few minutes, and drop the standing around.
+            pad = timedelta(minutes=5)
+            a, b = max(s.start, c.start - pad), min(s.end, c.end + pad)
+            if (s.end - s.start) - (b - a) >= timedelta(minutes=TRIM_MINUTES) and b - a >= c.end - c.start - pad:
+                kept = clip(s, a, b)
+                kept.activity, kept.activity_type = s.activity, s.activity_type
+                return [
+                    Action("upload_hr_only", why + note + f"; trimmed from {s.duration_s // 60} min to the class", kept)
+                ]
         return [Action("upload_hr_only", why + note, s)]
     out = []
     parts = tt.title_parts(s.activity)

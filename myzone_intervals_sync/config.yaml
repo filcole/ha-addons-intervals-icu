@@ -1,5 +1,5 @@
 name: Myzone to intervals.icu sync
-version: "0.9.5"
+version: "0.9.6"
 slug: myzone_intervals_sync
 description: Sync Myzone sessions and heart rate into intervals.icu
 url: https://github.com/filcole/ha-addons-intervals-icu

@@ -63,6 +63,16 @@ def _version() -> str:
     return "unknown"
 
 
+# Other people's libraries chatter at DEBUG ("Starting new HTTPS connection", "Using selector"),
+# which floods the Home Assistant log viewer. They only show warnings, whatever log_level is.
+NOISY = ("urllib3", "asyncio", "requests", "charset_normalizer", "playwright")
+
+
+def quiet_libraries() -> None:
+    for name in NOISY:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def main() -> None:
     print(f"Myzone to intervals.icu sync {_version()}: starting", flush=True)
     cfg = Config.load()
@@ -71,6 +81,7 @@ def main() -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     logging.basicConfig(level=getattr(logging, cfg.log_level.upper(), logging.INFO), handlers=[handler], force=True)
+    quiet_libraries()
     log.info("Myzone to intervals.icu sync version %s starting (discovery=%s)", _version(), cfg.discovery)
     if cfg.discovery:
         run_discovery(cfg)

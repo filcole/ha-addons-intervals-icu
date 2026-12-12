@@ -24,7 +24,7 @@ TIME_FMT = ("%I:%M %p", "%H:%M")
 # Myzone adds the Blaze class it linked a move to, in capitals, e.g. "Yoga (Sarah) (BLAZE 45)";
 # it is not part of Phil's title (and would make "Yoga" look like a Blaze class). Myzone also
 # cuts long titles short, so the closing bracket may be missing.
-BLAZE_TAG = re.compile(r"\s*\(BLAZE(?: [A-Z0-9]+)*\)?\s*$")
+BLAZE_TAG = re.compile(r"\s*\(BLAZE\b[^()]*\)?\s*$")
 
 
 def clean_title(title: str) -> str:

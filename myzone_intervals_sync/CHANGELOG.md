@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.6
+- Library chatter (urllib3 "Starting new HTTPS connection", asyncio "Using selector") is
+  kept to warnings even when log_level is debug, so the Home Assistant log viewer stays usable.
+  log_level (info by default) still controls the add-on's own lines.
+- A Myzone-only session that runs 30+ minutes past the one class its title names is trimmed
+  to that class, give or take 5 minutes (1 Feb: 2 hours of belt-on time for a 1-hour BodyPump).
+- Myzone's "(BLAZE ..." tag is dropped however it is spaced or cut short (3 Feb).
+
 ## 0.9.5
 - Fix: sessions abroad were still read as UK time, because intervals.icu's activity list has
   no time zone. The zone is now worked out from each activity's local and UTC start times.
