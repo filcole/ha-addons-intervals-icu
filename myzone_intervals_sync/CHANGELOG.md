@@ -12,7 +12,7 @@
   Hyroxness workout then a BodyPump one (was: BodyPump twice). Changeovers come from a timetable
   class the part names, else from the lowest dip in HR.
 - One title part (e.g. "BodyPump (Yuliya)") is never split across two timetable classes.
-- Hyrox counts as HIIT.
+- Hyrox sessions are typed Workout (Phil's choice), even if the timetable suggests otherwise.
 
 ## 0.8.8
 - Belt-on time outside the matched activities is only made into a new workout when it is one.

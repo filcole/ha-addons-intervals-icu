@@ -34,7 +34,7 @@ SPORTS = [
     ("spirit", Sport.TRAINING, SubSport.YOGA),
     ("holistic", Sport.TRAINING, SubSport.YOGA),
     ("ign1te", Sport.HIIT, SubSport.HIIT),
-    ("hyrox", Sport.HIIT, SubSport.HIIT),
+    ("hyrox", Sport.GENERIC, SubSport.GENERIC),  # Phil: leave Hyrox as a plain Workout
     ("total body", Sport.HIIT, SubSport.HIIT),
     ("strength", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("cyclone", Sport.CYCLING, SubSport.INDOOR_CYCLING),
