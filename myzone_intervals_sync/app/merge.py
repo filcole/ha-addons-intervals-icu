@@ -280,6 +280,9 @@ def _split_by_parts(s: HrSession, names: list[str], timetable) -> list[Action]:
     for i, name in enumerate(names):
         seg = clip(s, edges[i], edges[i + 1])
         seg.activity = name
+        if seg.duration_s < MIN_GAP_MINUTES * 60:
+            out.append(Action("skip", f"only {seg.duration_s // 60} min for {name!r}; too short to be a workout", seg))
+            continue
         c = found[i]
         seg.activity_type = (c.class_type or c.name) if c else None
         how = f"timetable: {c.label}{' (estimated)' if c.estimated else ''}" if c else "changeover at HR dip"
@@ -301,20 +304,54 @@ def _hr_stats(hr: list[tuple[int, int]]) -> tuple[int, float]:
     return (vals[len(vals) // 2] if vals else 0), _spacing(hr)
 
 
-def looks_like_workout(part: HrSession, reference: list[int], z2: int | None = None) -> tuple[bool, str]:
+def looks_like_workout(
+    part: HrSession, reference: list[int], z2: int | None = None
+) -> tuple[bool, str, tuple[datetime, datetime] | None]:
     """Is this stretch of belt-on time a workout, or arriving early, standing around or
-    travelling between activities? A workout keeps the HR in Phil's intervals.icu Z2 or above
-    (z2 = the bottom of Z2) for at least MIN_GAP_MINUTES. Without zones, 80% of the median HR
-    of the matched activities (never below 100 bpm) stands in for Z2."""
+    travelling between activities? A workout holds the HR in Phil's intervals.icu Z2 or above
+    (z2 = the bottom of Z2) for MIN_GAP_MINUTES in one go (a single dipping sample is allowed).
+    Without zones, 80% of the median HR of the matched activities (never below 100 bpm) stands
+    in for Z2. Returns (is a workout, figures for the log, the active stretch to keep)."""
     if z2:
         threshold, basis = z2, "Z2"
     else:
         ref = sorted(reference)
         threshold, basis = max(100, round(0.8 * (ref[len(ref) // 2] if ref else 0))), "fallback"
     median, step = _hr_stats(part.hr)
-    minutes_up = sum(1 for _, b in part.hr if b >= threshold) * step / 60
-    stats = f"median HR {median}, {minutes_up:.0f} of {part.duration_s // 60} min at {threshold}+ bpm ({basis})"
-    return minutes_up >= MIN_GAP_MINUTES, stats
+    best: tuple[int, int] | None = None  # (first, last) sample index of the longest run
+    first = last = None
+    for i, (_, bpm) in enumerate(part.hr):
+        up = bpm >= threshold
+        dip_ok = not up and first is not None and i + 1 < len(part.hr) and part.hr[i + 1][1] >= threshold
+        if up or dip_ok:
+            first = i if first is None else first
+            last = i
+            if best is None or (last - first) > (best[1] - best[0]):
+                best = (first, last)
+        else:
+            first = last = None
+    run_min = ((best[1] - best[0] + 1) * step / 60) if best else 0.0
+    stats = (
+        f"median HR {median}, longest stretch {run_min:.0f} of {part.duration_s // 60} min "
+        f"at {threshold}+ bpm ({basis})"
+    )
+    if not best or run_min < MIN_GAP_MINUTES:
+        return False, stats, None
+    pad = timedelta(minutes=1)
+    a = max(part.start, part.start + timedelta(seconds=part.hr[best[0]][0]) - pad)
+    b = min(part.end, part.start + timedelta(seconds=part.hr[best[1]][0] + step) + pad)
+    return True, stats, (a, b)
+
+
+def _recognised(name: str, classes: list) -> bool:
+    """Does a title part name a workout (a sport keyword or a class on the timetable), rather
+    than being a comment like "Salted Crisps" or a name like "Rick"?"""
+    from . import timetable as tt
+    from .fitwriter import sport_for
+
+    if sport_for(name) != sport_for(""):
+        return True
+    return any(tt.title_score(name, c) > 0 for c in classes)
 
 
 def plan(
@@ -365,26 +402,28 @@ def plan(
             if len(part.hr) < MIN_GAP_SAMPLES:
                 continue
             mine = _parts_for_gap(a, b, parts, matched, used)
-            if mine:
-                # The title names something besides the matched activities: that's this gap,
-                # one workout per part, in the order they're written.
-                used.update(mine)
-                names = [parts[i] for i in mine]
+            used.update(mine)
+            classes = timetable.classes_on(a.date()) if timetable else []
+            names = [parts[i] for i in mine if _recognised(parts[i], classes)]
+            if names:
+                # The title names another workout besides the matched activities: that's this
+                # gap, one workout per part, in the order they're written.
                 if len(names) == 1:
                     part.activity = names[0]
                     actions.extend(_myzone_only(part, timetable, "Myzone time outside the matched activities"))
                 else:
                     actions.extend(_split_by_parts(part, names, timetable))
                 continue
-            # Every part of the title is already an activity, so this is probably arriving
-            # early, waiting or travelling between them. Only keep it if the HR says workout.
-            ok, stats = looks_like_workout(part, reference, z2)
-            if not ok:
+            # Nothing left in the title names a workout (only comments, if anything), so this is
+            # probably arriving early, waiting or travelling. Only keep it if the HR says workout.
+            ok, stats, active = looks_like_workout(part, reference, z2)
+            if not ok or active is None:
                 part.activity = f"{s.activity} (between activities)"
                 actions.append(Action("skip", f"belt-on time outside the activities, not a workout: {stats}", part))
                 continue
-            part.activity = ""
-            actions.extend(_myzone_only(part, timetable, f"unnamed Myzone time that looks like a workout: {stats}"))
+            kept = clip(s, *active)
+            kept.activity = ""
+            actions.extend(_myzone_only(kept, timetable, f"unnamed Myzone time that looks like a workout: {stats}"))
 
     for r in rides:
         if r.source_id in used_rides:
