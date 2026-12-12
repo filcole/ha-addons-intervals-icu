@@ -22,6 +22,7 @@ class Config:
     dry_run: bool = True
     discovery: bool = False
     log_level: str = "info"
+    data_dir: str = "/data"
     state_file: str = "/data/state.json"
     share_dir: str = "/share/myzone_sync"
 

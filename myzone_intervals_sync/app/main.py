@@ -24,14 +24,14 @@ def run_discovery(cfg: Config) -> None:
     if cfg.stages_email:
         jobs.append(("stages", stages.LOGIN_URL, cfg.stages_email, cfg.stages_password,
                      stages.DISCOVERY_PAGES, ("Workouts", "History")))
-    with browser.browser(Path("/data/browser-state.json")) as ctx:
+    with browser.browser(Path(cfg.data_dir) / "browser-state.json") as ctx:
         for name, url, email, password, pages, clicks in jobs:
             log.info("Discovery for %s: starting", name)
             try:  # one site failing must not stop the other
                 browser.discover(ctx, name, url, email, password, pages, out, click_texts=clicks)
             except Exception:
                 log.exception("Discovery for %s failed", name)
-    log.info("Discovery finished. Send the files in %s (Samba 'share' folder) to Claude.", out)
+    log.info("Discovery finished. Send the files in %s to Claude.", out)
 
 
 def _version() -> str:
@@ -51,6 +51,8 @@ def main() -> None:
     log.info("Myzone to intervals.icu sync version %s starting (discovery=%s)", _version(), cfg.discovery)
     if cfg.discovery:
         run_discovery(cfg)
+        if not Path("/data/options.json").exists():
+            return  # run by hand outside Home Assistant: just exit
         log.info("Turn discovery off and restart the add-on to start syncing.")
         while True:
             time.sleep(3600)
@@ -59,7 +61,7 @@ def main() -> None:
              cfg.dry_run, cfg.backfill_days, cfg.poll_interval_minutes)
     while True:
         try:
-            with browser.browser(Path("/data/browser-state.json")) as ctx:
+            with browser.browser(Path(cfg.data_dir) / "browser-state.json") as ctx:
                 run_once(cfg, icu, ctx, State(cfg.state_file))
         except Exception:  # keep the add-on alive across transient failures
             log.exception("Sync run failed")

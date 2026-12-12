@@ -35,3 +35,27 @@ The Myzone and Stages Cloud data calls aren't public, so they are mapped once:
 - `backfill_days`: how far back each run looks (default 30).
 - `dry_run`: on by default. The log lists what it WOULD do; nothing is changed.
 - `discovery`: see above.
+
+## Discovery outside Home Assistant
+
+**Option A: record a HAR in your browser.** In Chrome or Edge on a computer, open DevTools
+(F12) > Network, tick **Preserve log**, then sign in, open the page you need (Myzone Activity
+Report with a date range, then the CSV download; or a Stages Cloud workout, then Export to FIT).
+Right-click the request list > **Save all as HAR (sanitized)**. `tools/har_summary.py` turns it
+into a short summary with passwords, cookies and headers removed.
+
+**Option B: run the add-on's discovery on your computer** (Python 3.11+):
+
+```
+git clone https://github.com/filcole/ha-addons-intervals-icu
+cd ha-addons-intervals-icu/myzone_intervals_sync
+python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt && playwright install chromium
+export DISCOVERY=true DATA_DIR=./data STATE_FILE=./data/state.json SHARE_DIR=./out \
+       MYZONE_EMAIL=you@example.com MYZONE_PASSWORD='...' \
+       STAGES_EMAIL=you@example.com STAGES_PASSWORD='...'
+python -m app.main
+```
+
+On Windows PowerShell use `$env:DISCOVERY="true"` and so on instead of `export`. The results
+are saved in `out/discovery/`.
