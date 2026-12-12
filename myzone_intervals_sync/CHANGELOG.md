@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.8
+Fixes from the 0.9.7 dry run:
+- Trimming a long Myzone-only session to its class now needs the class name to match (not just
+  the instructor: 26 Mar BodyPump vs Zumba with Yuliya) and no real effort outside the guessed
+  class time, since past days use another week's timetable.
+- An on-screen (virtual) class never places a title part that names an instructor
+  ("Blaze (Sam)" is not BLAZE on Screen).
+- A named timetable class is never put in a gap under 20 minutes.
+- When the belt went on just before an unnamed watch recording ("Evening Workout"), that
+  recording is the first thing in the title (1 Apr: the Coros workout is "Blaze numero deux").
+
 ## 0.9.7
 - Splitting a gap into classes (30 Jan: Pilates then Sound Bath after Spirit on the watch):
   - the minutes before the first class starts are the changeover between rooms and are skipped;

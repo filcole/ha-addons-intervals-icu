@@ -1280,3 +1280,29 @@ def test_short_untitled_low_hr_session_is_skipped():
     assert merge.plan([_hr_session("m", t0, [(12, 56)], "Meditation")], [], [])[0].kind == "upload_hr_only"
     assert merge.plan([_hr_session("m", t0, [(12, 120)], "Workout")], [], [])[0].kind == "upload_hr_only"
     assert merge.plan([_hr_session("m", t0, [(50, 65)], "Workout")], [], [])[0].kind == "upload_hr_only"
+
+
+def test_guessed_class_time_does_not_trim_real_effort():
+    t0 = datetime(2026, 3, 26, 18, 3, tzinfo=UTC)
+    # only the instructor matches (Zumba with Yuliya): not trimmed
+    s = _hr_session("m", t0, [(27, 70), (55, 120), (66, 75)], "BodyPump (Yuliya)")
+    zumba = _day_tt("2026-03-26", [("18:30", 45, "Zumba", "Yuliya")])
+    [a] = merge.plan([s], [], [], zumba)
+    assert a.session.start == t0 and "trimmed" not in a.reason
+    # the class matches, but there's hard effort outside the guessed slot: not trimmed either
+    busy = _hr_session("m2", t0, [(27, 140), (55, 120), (66, 75)], "BodyPump (Yuliya)")
+    pump = _day_tt("2026-03-26", [("18:30", 45, "BODYPUMP", "Yuliya")])
+    [b] = merge.plan([busy], [], [], pump)
+    assert b.session.start == t0 and "trimmed" not in b.reason
+
+
+def test_on_screen_class_does_not_place_a_part_naming_an_instructor():
+    t0 = datetime(2026, 4, 1, 17, 53, tzinfo=UTC)
+    s = _hr_session(
+        "m", t0, [(7, 100), (49, 140), (11, 100), (30, 140), (49, 70)], "Blaze numero deux (Sam), Pilates (Cindy)"
+    )
+    blaze = Activity("i1", t0 + timedelta(minutes=7), 49 * 60, "Workout", "COROS", None, True, True, "Evening Workout")
+    tt = _day_tt("2026-04-01", [("19:00", 45, "BLAZE on Screen", "Virtual"), ("19:30", 45, "Pilates", "laura")])
+    new = [a.session.activity for a in merge.plan([s], [], [blaze], tt, z2=135) if a.kind == "upload_hr_only"]
+    # the Coros workout is the Blaze: not the 19:00 on-screen slot, nor the 7 minutes before it
+    assert new == ["Pilates (Cindy)"]

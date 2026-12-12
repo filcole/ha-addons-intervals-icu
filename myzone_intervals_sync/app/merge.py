@@ -22,6 +22,7 @@ from .fitwriter import tags_for
 from .model import Activity, HrSession, RideFile
 
 MIN_OVERLAP = 0.5  # share of the shorter of the two that must overlap to count as a match
+CLASS_MIN = timedelta(minutes=20)  # shortest gap a named timetable class can be placed in
 CHANGEOVER = timedelta(minutes=20)  # gap between classes treated as moving rooms
 TRIM_MINUTES = 30  # belt-on time beyond a named class before the extra is dropped
 MIN_GAP_MINUTES = 7  # belt-on time outside the matched activities worth a look (a 2K row is ~8 min)
@@ -153,12 +154,16 @@ def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this sessi
         if not s.activity.strip():
             s.activity = "Myzone workout"
         note = f"; timetable: {c.label}{' (estimated)' if c and c.estimated else ''}" if c else ""
-        if c and c.minutes and tt.title_score(s.activity, c) > 0:
+        if c and c.minutes and tt._words(s.activity) & tt._words(c.name):
             # The belt stayed on well past the class it names (1 Feb: 2 hours for a 1-hour
             # BodyPump): keep the class, give or take a few minutes, and drop the standing around.
             pad = timedelta(minutes=5)
             a, b = max(s.start, c.start - pad), min(s.end, c.end + pad)
-            if (s.end - s.start) - (b - a) >= timedelta(minutes=TRIM_MINUTES) and b - a >= c.end - c.start - pad:
+            if (
+                (s.end - s.start) - (b - a) >= timedelta(minutes=TRIM_MINUTES)
+                and b - a >= c.end - c.start - pad
+                and not _active_outside(s, a, b)
+            ):
                 kept = clip(s, a, b)
                 kept.activity, kept.activity_type = s.activity, s.activity_type
                 return [
@@ -231,7 +236,9 @@ def _part_kind(part: str) -> str | None:
     return _kind(icu_type(*sport_for(part)))
 
 
-def _title_layout(title: str, acts: list[Activity], rides: list[RideFile] | None = None):
+def _title_layout(
+    title: str, acts: list[Activity], rides: list[RideFile] | None = None, belt_on: datetime | None = None
+):
     """Split the Myzone title into parts and match parts to the matched activities. A part is
     accounted for when it shares a word with an activity's name, or is the same kind of workout
     (a "Southsea Parkrun" part and a Coros run; a "Wattbike ..." part and a TrainerRoad ride).
@@ -259,6 +266,22 @@ def _title_layout(title: str, acts: list[Activity], rides: list[RideFile] | None
         matched[free[0]] = (a, b)
         if obj is not None:
             owners[free[0]] = obj
+    free = [i for i in range(len(parts)) if i not in matched]
+    first = min(pool, key=lambda x: x[2]) if pool else None
+    # The belt went on just before an unnamed watch recording ("Afternoon Workout"): that
+    # recording is the first thing in the title (1 Apr: Blaze; 30 Jan: Spirit).
+    if (
+        belt_on is not None
+        and free
+        and first is not None
+        and first[1] is None
+        and first[4] is not None
+        and _aware(first[2]) - _aware(belt_on) < CLASS_MIN
+        and (not matched or (free[0] < min(matched) and min(a for a, _ in matched.values()) > first[2]))
+    ):
+        pool.remove(first)
+        matched[free[0]] = (first[2], first[3])
+        owners[free[0]] = first[4]
     return parts, matched, owners
 
 
@@ -297,7 +320,14 @@ def _assign_parts(
     where: dict[int, int] = {}
     placed: dict[int, tuple[datetime, datetime]] = dict(matched)
     for i in free:
-        cands = [c for c in classes if tt.title_score(parts[i], c) > 0 and _secs(c.start, c.end, s.start, s.end) > 0]
+        live = "(" in parts[i]  # "Blaze (Sam)" names an instructor: not the on-screen class
+        cands = [
+            c
+            for c in classes
+            if tt.title_score(parts[i], c) > 0
+            and _secs(c.start, c.end, s.start, s.end) > 0
+            and not (live and not c.label.endswith(")"))
+        ]
         if not cands:
             continue
         c = max(cands, key=lambda c: (tt.title_score(parts[i], c), _secs(c.start, c.end, s.start, s.end)))
@@ -327,6 +357,9 @@ def _assign_parts(
             far = s.start - timedelta(days=1), s.end + timedelta(days=1)
             win = (lo or far[0], hi or far[1])
             cands = [g for g, (a, b) in enumerate(spans) if _secs(a, b, *win) >= MIN_GAP_MINUTES * 60]
+        if any(tt._words(parts[i]) & tt._words(c.name) for c in classes):
+            # a timetable class (Blaze, Pilates...) doesn't fit in a few spare minutes
+            cands = [g for g in cands if spans[g][1] - spans[g][0] >= CLASS_MIN]
         cands = [g for g in cands if g >= last] or cands
         if not cands:
             continue
@@ -494,6 +527,18 @@ def _idle(s: HrSession) -> bool:
     return sum(b for _, b in s.hr) / len(s.hr) < IDLE_BPM
 
 
+def _active_outside(s: HrSession, a: datetime, b: datetime) -> bool:
+    """Is there real effort in the session outside [a, b)? Then a class time guessed from another
+    week is not trusted to trim it (26 Mar: BodyPump at a different time from December's)."""
+    inside = sorted(bpm for _, bpm in clip(s, a, b).hr)
+    for lo, hi in ((s.start, a), (b, s.end)):
+        if (hi - lo).total_seconds() >= MIN_GAP_MINUTES * 60:
+            piece = clip(s, lo, hi)
+            if piece.hr and looks_like_workout(piece, inside)[0]:
+                return True
+    return False
+
+
 def _recognised(name: str, classes: list) -> bool:
     """Does a title part name a workout (a sport keyword or a class on the timetable), rather
     than being a comment like "Salted Crisps" or a name like "Rick"?"""
@@ -592,7 +637,7 @@ def plan(
         covered = [(i.start, i.end) for i in [*acts, *sess_rides]]
         # A Stages ride that is the same class as an intervals.icu activity must not count twice,
         # or it soaks up a title part (2 Jan: the Cyclone ride took "Pilates (Louise)").
-        parts, matched, owners = _title_layout(s.activity, acts, lone_rides)
+        parts, matched, owners = _title_layout(s.activity, acts, lone_rides, s.start)
         # Tags from Phil's own title words (e.g. Hyrox) go onto the activity that part matched;
         # its name and type stay as they are.
         for i, act in owners.items():
