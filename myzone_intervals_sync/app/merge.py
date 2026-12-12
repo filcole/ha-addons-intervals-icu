@@ -77,14 +77,22 @@ class Action:
             return f'name "{a.name or "?"}" and type {a.type or "?"} unchanged'
         return "new: Stages ride, name and type from the Stages FIT"
 
-    def describe(self) -> str:
-        item = self.session or self.ride or self.activity
+    @property
+    def span(self) -> tuple[datetime, datetime]:
+        """The time this decision is about: the existing activity's, else the (part of the)
+        Myzone session or Stages ride being uploaded."""
+        item: Activity | HrSession | RideFile | None
+        if self.activity is not None and self.kind in ("add_hr", "add_hr_manual", "add_tag", "skip"):
+            item = self.activity
+        else:
+            item = self.ride if self.kind == "upload_ride" and self.ride else (self.session or self.ride)
         assert item is not None
+        return _aware(item.start), _aware(item.end)
+
+    def describe(self) -> str:
         uk = ZoneInfo("Europe/London")
-        start = _aware(item.start).astimezone(uk)
-        when = start.strftime("%a %d %b %H:%M")
-        if self.kind == "upload_hr_only" or (self.kind == "upload_ride" and not self.activity):
-            when += f"-{_aware(item.end).astimezone(uk):%H:%M}"  # a new activity: show its span
+        a, b = self.span
+        when = f"{a.astimezone(uk):%a %d %b %H:%M}-{b.astimezone(uk):%H:%M}"
         what = self.session.activity if self.session else "Stages ride"
         target = f" -> {self.activity.id}" if self.activity else ""
         ch = self.changes()
@@ -441,4 +449,9 @@ def plan(
     for a in actions:
         if a.session is not None:
             a.origin = by_id.get(a.session.source_id.split("@")[0])
+    # Keep each Myzone session's decisions together, in start-time order within it.
+    group: dict[int, int] = {}
+    for a in actions:
+        group.setdefault(id(a.origin), len(group))
+    actions.sort(key=lambda a: (group[id(a.origin)], a.span[0]))
     return actions
