@@ -8,8 +8,8 @@ from datetime import date
 
 from .model import RideFile
 
-LOGIN_URL = "https://www.stagescloud.com/"
-DISCOVERY_PAGES = ["https://www.stagescloud.com/home/"]
+LOGIN_URL = "https://stagescloud.com/home/"
+DISCOVERY_PAGES = ["https://stagescloud.com/home/"]
 
 
 def fetch_rides(ctx, oldest: date, newest: date) -> list[RideFile]:

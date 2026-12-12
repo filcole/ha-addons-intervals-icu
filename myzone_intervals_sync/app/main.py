@@ -17,13 +17,19 @@ log = logging.getLogger("myzone_sync")
 
 def run_discovery(cfg: Config) -> None:
     out = Path(cfg.share_dir) / "discovery"
+    jobs = []
+    if cfg.myzone_email:
+        jobs.append(("myzone", myzone.LOGIN_URL, cfg.myzone_email, cfg.myzone_password,
+                     myzone.DISCOVERY_PAGES, myzone.DISCOVERY_CLICKS))
+    if cfg.stages_email:
+        jobs.append(("stages", stages.LOGIN_URL, cfg.stages_email, cfg.stages_password,
+                     stages.DISCOVERY_PAGES, ("Workouts", "History")))
     with browser.browser(Path("/data/browser-state.json")) as ctx:
-        if cfg.myzone_email:
-            browser.discover(ctx, "myzone", myzone.LOGIN_URL, cfg.myzone_email, cfg.myzone_password,
-                             myzone.DISCOVERY_PAGES, out, click_texts=myzone.DISCOVERY_CLICKS)
-        if cfg.stages_email:
-            browser.discover(ctx, "stages", stages.LOGIN_URL, cfg.stages_email, cfg.stages_password,
-                             stages.DISCOVERY_PAGES, out, click_texts=("Workouts", "History"))
+        for name, url, email, password, pages, clicks in jobs:
+            try:  # one site failing must not stop the other
+                browser.discover(ctx, name, url, email, password, pages, out, click_texts=clicks)
+            except Exception:
+                log.exception("Discovery for %s failed", name)
     log.info("Discovery finished. Send the files in %s (Samba 'share' folder) to Claude.", out)
 
 

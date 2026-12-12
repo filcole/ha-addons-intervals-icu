@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1
+- Stages Cloud address fixed (stagescloud.com, no www); page loads retry; one site failing in discovery no longer stops the other.
+
 ## 0.2.0
 - Never deletes: uploads files onto existing activities (POST /activity/{id}/file).
 - Myzone source is moves.myzone.org; parser for its Activity Report CSV (per-minute HR).

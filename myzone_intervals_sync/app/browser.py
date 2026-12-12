@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +33,11 @@ def browser(storage_path: Path):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch(headless=True, args=["--no-sandbox"])
-        ctx = b.new_context(storage_state=str(storage_path) if storage_path.exists() else None)
+        ctx = b.new_context(
+            storage_state=str(storage_path) if storage_path.exists() else None,
+            user_agent=("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/131.0.0.0 Safari/537.36"),
+            locale="en-GB", timezone_id="Europe/London")
         try:
             yield ctx
         finally:
@@ -41,8 +46,25 @@ def browser(storage_path: Path):
             b.close()
 
 
+def goto(page, url: str, attempts: int = 3) -> None:
+    """Navigate with retries: some sites reset the first connection from a new client."""
+    for n in range(1, attempts + 1):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=20000)
+            except Exception:
+                pass  # pages with constant background polling never go idle
+            return
+        except Exception as e:
+            if n == attempts:
+                raise
+            log.warning("Loading %s failed (%s), retry %d/%d", url, str(e).splitlines()[0], n, attempts - 1)
+            time.sleep(5 * n)
+
+
 def login(page, url: str, email: str, password: str) -> None:
-    page.goto(url, wait_until="networkidle")
+    goto(page, url)
     if not page.locator(PASS_SEL).count():
         log.info("Already signed in at %s", url)
         return
@@ -79,7 +101,7 @@ def discover(ctx, name: str, login_url: str, email: str, password: str,
     login(page, login_url, email, password)
     for url in visit:
         try:
-            page.goto(url, wait_until="networkidle")
+            goto(page, url)
             links = page.eval_on_selector_all(
                 "a[href], [onclick], form[action]",
                 "els => els.map(e => ({tag: e.tagName, text: (e.innerText||e.title||'').trim().slice(0,60),"
