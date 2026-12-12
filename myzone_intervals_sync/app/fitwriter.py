@@ -100,7 +100,7 @@ def hr_at(samples: list[tuple[int, int]], offset_s: float, spacing: float | None
                 return bpm if offset_s >= t else None
             return round(pv + (bpm - pv) * (offset_s - pc) / (c - pc))
         prev = (t, bpm)
-    return prev[1]  # second half of the last minute
+    return samples[-1][1]  # second half of the last minute
 
 
 def _wrap(builder: FitFileBuilder, start: datetime, end: datetime, sport: Sport, sub: SubSport, hrs: list[int]) -> None:
@@ -211,7 +211,7 @@ def icu_type(sport: Sport, sub: SubSport) -> str:
 def icu_fields(sport: Sport, sub: SubSport) -> dict:
     """Fields to set on a new intervals.icu activity: its type, and the indoor (trainer) flag,
     which also makes intervals.icu use the indoor FTP."""
-    out = {"type": icu_type(sport, sub)}
+    out: dict[str, str | bool] = {"type": icu_type(sport, sub)}
     if sub in (SubSport.INDOOR_CYCLING, SubSport.INDOOR_ROWING, SubSport.INDOOR_RUNNING):
         out["trainer"] = True
     return out

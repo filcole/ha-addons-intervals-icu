@@ -781,3 +781,10 @@ def test_one_bad_month_does_not_lose_the_rest(tmp_path, monkeypatch):
     monkeypatch.setattr(myzone, "fetch_sessions", fetch)
     out = sync._myzone_sessions(_cfg(tmp_path), None, date(2026, 1, 1), date(2026, 12, 12))
     assert len(out) == 11
+
+
+def test_naive_start_date_is_read_as_utc():
+    from app.intervals import _dt
+
+    assert _dt("2026-12-11T20:05:00").isoformat() == "2026-12-11T20:05:00+00:00"
+    assert _dt("2026-07-01T07:00:00", "Europe/London").isoformat() == "2026-07-01T07:00:00+01:00"

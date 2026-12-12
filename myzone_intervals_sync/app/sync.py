@@ -13,7 +13,7 @@ from . import fitwriter, merge, myzone, stages
 from .config import Config
 from .intervals import Intervals
 from .merge import Action
-from .model import Activity, HrSession
+from .model import Activity, HrSession, RideFile
 from .state import State
 
 log = logging.getLogger(__name__)
@@ -28,12 +28,14 @@ def _key(a: Action) -> str:
     target = a.activity.id if a.activity else (f"stages-{a.ride.source_id}" if a.ride else "new")
     if a.session:
         return f"myzone:{a.session.source_id}:{target}"
+    assert a.ride is not None
     return f"stages:{a.ride.source_id}"
 
 
 def add_hr(icu: Intervals, a: Action) -> str:
     """Activity with data but no HR (e.g. a Stages FIT): rebuild its original file with
     Myzone HR added and upload it onto the same activity. Nothing is deleted."""
+    assert a.activity is not None
     merged = fitwriter.ride_with_hr(icu.original_file(a.activity.id), a.session)
     icu.replace_file(a.activity.id, f"{a.activity.id}-hr.fit", merged)
     _keep_name_type(icu, a.activity)
@@ -49,6 +51,7 @@ def add_hr_manual(icu: Intervals, a: Action) -> str:
     """Manual entry (e.g. Hevy) with no HR: upload a Myzone HR file onto the same activity,
     so it keeps its id, name, description and type."""
     act, s = a.activity, a.session
+    assert act is not None and s is not None
     fit = fitwriter.hr_only_fit(s, label=act.type or s.activity)
     icu.replace_file(act.id, f"myzone-{s.source_id}.fit", fit)
     _keep_name_type(icu, act)
@@ -57,6 +60,7 @@ def add_hr_manual(icu: Intervals, a: Action) -> str:
 
 def upload_ride(icu: Intervals, ctx, a: Action) -> str:
     """Stages ride (+ Myzone HR if any). Onto the Strava copy if there is one, else new."""
+    assert a.ride is not None
     fit = fitwriter.ride_with_hr(stages.download_fit(ctx, a.ride), a.session)
     name = f"stages-{a.ride.source_id}.fit"
     if a.activity:
@@ -79,6 +83,7 @@ def apply(icu: Intervals, ctx, a: Action) -> str:
         return add_hr_manual(icu, a)
     if a.kind == "upload_hr_only":
         s = a.session
+        assert s is not None
         fit = fitwriter.hr_only_fit(s)
         made = icu.upload(f"myzone-{s.source_id}.fit", fit, name=s.activity, external_id=f"myzone-{s.source_id}")
         new_id = made.get("id") or (made.get("activities") or [{}])[0].get("id")
@@ -138,8 +143,10 @@ def _myzone_sessions(cfg: Config, ctx, oldest: date, newest: date, problems: lis
         day = end + timedelta(days=1)
     if failed and not out:
         raise RuntimeError(f"Myzone: all {failed} downloads failed")
-    seen = set()
-    return [s for s in out if not (s.source_id in seen or seen.add(s.source_id))]
+    unique: dict[str, HrSession] = {}
+    for s in out:
+        unique.setdefault(s.source_id, s)  # first of each source_id, in order
+    return list(unique.values())
 
 
 def _follow_rename(cfg: Config, icu: Intervals, state: State, a: Action, now: datetime) -> bool:
@@ -148,6 +155,7 @@ def _follow_rename(cfg: Config, icu: Intervals, state: State, a: Action, now: da
     from .fitwriter import icu_fields, sport_for_session
 
     s = a.session
+    assert s is not None
     done = state.data["done"].get(_key(a))
     if not done or not done.get("activity_id") or s.end < now - RENAME_WINDOW:
         return bool(done)
@@ -195,7 +203,9 @@ def run_once(
             log.exception("Could not read Stages Cloud; carrying on without it")
     cutoff = now - SETTLE
     # A session still called "Move"/"Workout" etc. may be named later: give it the full window.
-    waiting = [s for s in sessions if s.end > cutoff or (_is_generic(s.activity) and s.end > now - RENAME_WINDOW)]
+    waiting: list[HrSession | RideFile] = [
+        s for s in sessions if s.end > cutoff or (_is_generic(s.activity) and s.end > now - RENAME_WINDOW)
+    ]
     waiting += [r for r in rides if r.end > cutoff]
     if waiting:
         log.info("Leaving %d recent session(s) for a later run (3 h settle; 48 h if still unnamed)", len(waiting))
@@ -243,7 +253,7 @@ def run_once(
             result = apply(icu, ctx, a)
             log.info("DONE  %s: %s", a.describe(), result)
             extra = {}
-            if a.created_id:
+            if a.created_id and a.session:
                 from .fitwriter import icu_fields, sport_for_session
 
                 extra = {

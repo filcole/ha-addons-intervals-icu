@@ -59,6 +59,7 @@ class Action:
         if self.kind == "skip":
             return ""
         if self.kind == "upload_hr_only":
+            assert self.session is not None
             return f'new: name "{self.session.activity}", type {icu_label(*sport_for_session(self.session))}'
         a = self.activity
         if a:
@@ -66,7 +67,9 @@ class Action:
         return "new: Stages ride, name and type from the Stages FIT"
 
     def describe(self) -> str:
-        when = (self.session or self.ride or self.activity).start.strftime("%a %d %b %H:%M")
+        item = self.session or self.ride or self.activity
+        assert item is not None
+        when = item.start.strftime("%a %d %b %H:%M")
         what = self.session.activity if self.session else "Stages ride"
         target = f" -> {self.activity.id}" if self.activity else ""
         ch = self.changes()
@@ -124,11 +127,12 @@ def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this sessi
         return [Action("upload_hr_only", why + note, s)]
     out = []
     for start, end, c in segs:
-        part = clip(s, start, end)
-        part.activity = tt.part_for(s.activity, c) or c.label
-        part.activity_type = c.class_type or c.name
+        assert c is not None  # a split always has a class per segment
+        piece = clip(s, start, end)
+        piece.activity = tt.part_for(s.activity, c) or c.label
+        piece.activity_type = c.class_type or c.name
         est = " (estimated timetable)" if c.estimated else ""
-        out.append(Action("upload_hr_only", f"{why}; split by timetable into {len(segs)} classes{est}", part))
+        out.append(Action("upload_hr_only", f"{why}; split by timetable into {len(segs)} classes{est}", piece))
     return out
 
 

@@ -194,7 +194,7 @@ def split(
         # One class, or a title that names a single thing: keep the session whole.
         best = named[0] if len(named) == 1 else (chosen[0] if len(chosen) == 1 else None)
         return [(start, end, best)]
-    segs = []
+    segs: list[tuple[datetime, datetime, ClassSlot | None]] = []
     for i, c in enumerate(chosen):
         s = start if i == 0 else c.start
         e = chosen[i + 1].start if i + 1 < len(chosen) else end

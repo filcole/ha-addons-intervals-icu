@@ -20,7 +20,7 @@ log = logging.getLogger("myzone_sync")
 
 def run_discovery(cfg: Config) -> None:
     out = Path(cfg.share_dir) / "discovery"
-    jobs = []
+    jobs: list[tuple] = []
     if cfg.myzone_email:
         jobs.append(
             (

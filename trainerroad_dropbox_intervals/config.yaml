@@ -1,5 +1,5 @@
 name: TrainerRoad Dropbox to intervals.icu
-version: "0.3.2"
+version: "0.3.3"
 slug: trainerroad_dropbox_intervals
 description: Uploads TrainerRoad .fit files from Dropbox to intervals.icu
 url: https://github.com/filcole/ha-addons-intervals-icu
