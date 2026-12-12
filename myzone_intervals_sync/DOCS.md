@@ -16,15 +16,15 @@ Nothing is ever deleted. Extra data is uploaded onto the existing activity with
 intervals.icu's file upload for an activity, so it keeps its id, name, description, RPE,
 gear and comments.
 
-## First run: discovery
+## First run: dry run
 
-The Myzone and Stages Cloud data calls aren't public, so they are mapped once:
+1. Fill in the Myzone, Stages Cloud and intervals.icu details. Leave `dry_run` on and
+   `discovery` off, and start the add-on.
+2. The log lists every session it found and what it WOULD do (`WOULD ...`) or why it skips one
+   (`SKIP ...`). Nothing changes in intervals.icu.
+3. When the plan looks right, turn `dry_run` off and restart.
 
-1. Fill in the Myzone (and Stages Cloud) logins, turn **discovery** on, and start the add-on.
-2. When the log says "Discovery finished", copy the files from the `share/myzone_sync/discovery`
-   folder (Samba share) and send them to Claude. Passwords, tokens and cookies are removed,
-   and lists are cut to 20 items.
-3. Turn discovery off.
+Discovery mode is only needed if Myzone or Stages Cloud change their websites.
 
 ## Options
 

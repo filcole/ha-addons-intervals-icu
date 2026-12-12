@@ -19,6 +19,8 @@ from .model import HrSession
 
 # Myzone activity label (lower case, substring) -> FIT sport / sub-sport
 SPORTS = [
+    ("indoor cycling", Sport.CYCLING, SubSport.INDOOR_CYCLING),
+    ("rhythm", Sport.CYCLING, SubSport.INDOOR_CYCLING),
     ("cycl", Sport.CYCLING, SubSport.INDOOR_CYCLING),
     ("spin", Sport.CYCLING, SubSport.INDOOR_CYCLING),
     ("yoga", Sport.TRAINING, SubSport.YOGA),
@@ -88,7 +90,7 @@ def _header(builder: FitFileBuilder, start: datetime) -> None:
 
 
 def hr_only_fit(s: HrSession, label: str | None = None) -> bytes:
-    sport, sub = sport_for(label or s.activity)
+    sport, sub = sport_for(label or s.activity_type or s.activity)
     b = FitFileBuilder(auto_define=True, min_string_size=50)
     _header(b, s.start)
     hrs = []

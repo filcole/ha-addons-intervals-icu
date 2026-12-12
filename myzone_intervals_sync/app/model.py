@@ -13,6 +13,7 @@ class HrSession:
     duration_s: int
     activity: str              # Myzone's own label, e.g. "Cycling", "Blaze", "Yoga"
     hr: list[tuple[int, int]] = field(default_factory=list)  # (seconds from start, bpm)
+    activity_type: str | None = None  # Myzone's category, e.g. "Indoor Cycling"
 
     @property
     def end(self) -> datetime:

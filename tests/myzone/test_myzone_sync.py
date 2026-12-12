@@ -172,3 +172,43 @@ def test_parse_myzone_csv_summer_time():
             "Time,hr\r\n2026-07-01 07:00,100\r\n")
     [s] = myzone_csv.parse(text)
     assert s.start.isoformat() == "2026-07-01T07:00:00+01:00"
+
+
+class FakeResp:
+    def __init__(self, status=200, text="", headers=None):
+        self.status, self._text = status, text
+        self.ok = 200 <= status < 300
+        self.headers = headers or {"content-type": "application/json"}
+
+    def text(self):
+        return self._text
+
+    def json(self):
+        import json
+        return json.loads(self._text)
+
+
+class FakeRequest:
+    def __init__(self, csv_text):
+        self.csv_text, self.calls = csv_text, []
+
+    def get(self, url, params=None, max_redirects=None):
+        self.calls.append((url, params))
+        if "movecalendar" in url:
+            return FakeResp(text='{"data": []}')
+        if "movesbyrangecsv" in url:
+            return FakeResp(text=self.csv_text, headers={"content-type": "text/csv"})
+        if "movesbyrange" in url:
+            return FakeResp(text='{"data": [{"sStart": "2026-12-11 06:17:00", "activityType": "HIIT"}]}')
+        return FakeResp(404)
+
+
+def test_fetch_sessions_uses_csv_and_types():
+    from pathlib import Path
+    from app import myzone
+    req = FakeRequest((Path(__file__).parent / "data" / "myzone_activity_sample.csv").read_text())
+    ctx = type("Ctx", (), {"request": req})()
+    a, b = myzone.fetch_sessions(ctx, date(2026, 12, 11), date(2026, 12, 11))
+    assert b.activity_type == "HIIT" and a.activity_type is None
+    assert ("https://moves.myzone.org/sessioncsv/movesbyrangecsv.php",
+            {"start": "2026-12-11", "end": "2026-12-11"}) in req.calls

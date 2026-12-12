@@ -73,9 +73,9 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
     oldest = today - timedelta(days=cfg.backfill_days)
     sessions, rides = [], []
     try:
-        sessions = myzone.fetch_sessions(ctx, oldest, today)
-    except NotImplementedError as e:
-        log.warning("%s", e)
+        sessions = myzone.fetch_sessions(ctx, oldest, today, cfg.myzone_email, cfg.myzone_password)
+    except Exception:
+        log.exception("Could not read Myzone; carrying on without it")
     if cfg.stages_email:
         try:
             rides = stages.fetch_rides(ctx, oldest, today, cfg.stages_email, cfg.stages_password)
