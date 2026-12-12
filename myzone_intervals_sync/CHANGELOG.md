@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.7
+- Splitting a gap into classes (30 Jan: Pilates then Sound Bath after Spirit on the watch):
+  - the minutes before the first class starts are the changeover between rooms and are skipped;
+  - when the last class comes from another week's timetable and would run past the belt coming
+    off, it is taken to end when the belt did (Sound Bath 18:56-19:26, not 19:25 onwards);
+  - an HR-dip changeover is never looked for before the earlier class has started.
+- Myzone-only sessions with a default title ("Workout"), shorter than 30 minutes and with an
+  average HR under 90 are skipped: the belt was on, but it wasn't a workout.
+
 ## 0.9.6
 - Library chatter (urllib3 "Starting new HTTPS connection", asyncio "Using selector") is
   kept to warnings even when log_level is debug, so the Home Assistant log viewer stays usable.

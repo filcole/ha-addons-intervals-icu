@@ -1137,7 +1137,7 @@ def test_class_names_go_to_the_gap_the_timetable_puts_them_in():
     )
     new = [a for a in merge.plan([s], [], [coros], tt, z2=135) if a.kind == "upload_hr_only"]
     got = [(a.session.activity, f"{a.session.start:%H:%M}-{a.session.end:%H:%M}") for a in new]
-    assert got == [("Blaze (Demi)", "09:19-09:55"), ("Rhythm (Jess)", "10:26-11:45"), ("Yoga (Sarah)", "11:45-12:52")]
+    assert got == [("Blaze (Demi)", "09:19-09:55"), ("Rhythm (Jess)", "10:30-11:45"), ("Yoga (Sarah)", "11:45-12:52")]
 
 
 def test_unplaced_class_name_prefers_the_gap_that_looks_like_a_workout():
@@ -1240,3 +1240,43 @@ def test_truncated_blaze_tag_with_odd_spacing_is_dropped():
     nbsp = chr(160)
     assert clean_title(f"Stiff Back Blaze Turbo (Sam) (BLAZE{nbsp}TURBO") == "Stiff Back Blaze Turbo (Sam)"
     assert clean_title("Blaze (Sam) (BLAZE  45)") == "Blaze (Sam)"
+
+
+def test_split_skips_changeover_and_last_class_ends_with_the_belt():
+    # 30 Jan: Spirit on the watch 17:35-18:17; then Pilates 18:30 and Sound Bath 19:00, belt off 19:26.
+    # The timetable is guessed from December, when Sound Bath was at 19:25.
+    t0 = datetime(2026, 1, 30, 17, 20, tzinfo=UTC)
+    s = _hr_session(
+        "m",
+        t0,
+        [(15, 56), (42, 70), (13, 75), (30, 70), (26, 58)],
+        "Spirit (Elena), Pilates (Elena), Sound Bath (Elena)",
+    )
+    spirit = Activity(
+        "i1", t0 + timedelta(minutes=15), 42 * 60, "Workout", "COROS", None, True, True, "Afternoon Workout"
+    )
+    tt = _day_tt(
+        "2026-12-18",
+        [
+            ("17:35", 45, "SPIRIT", "Elena W"),
+            ("18:30", 45, "Pilates", "Elena W"),
+            ("19:25", 30, "SPIRIT Sound Bath", "Elena W"),
+        ],
+    )
+    out = merge.plan([s], [], [spirit], tt, z2=135)
+    new = [
+        (a.session.activity, f"{a.session.start:%H:%M}-{a.session.end:%H:%M}")
+        for a in out
+        if a.kind == "upload_hr_only"
+    ]
+    assert new == [("Pilates (Elena)", "18:30-18:56"), ("Sound Bath (Elena)", "18:56-19:26")]
+    assert any("changeover before 'Pilates (Elena)'" in a.reason for a in out)
+
+
+def test_short_untitled_low_hr_session_is_skipped():
+    t0 = datetime(2026, 1, 30, 19, 55, tzinfo=UTC)
+    [a] = merge.plan([_hr_session("m", t0, [(12, 56)], "Workout")], [], [])
+    assert a.kind == "skip" and "average HR 56" in a.reason
+    assert merge.plan([_hr_session("m", t0, [(12, 56)], "Meditation")], [], [])[0].kind == "upload_hr_only"
+    assert merge.plan([_hr_session("m", t0, [(12, 120)], "Workout")], [], [])[0].kind == "upload_hr_only"
+    assert merge.plan([_hr_session("m", t0, [(50, 65)], "Workout")], [], [])[0].kind == "upload_hr_only"
