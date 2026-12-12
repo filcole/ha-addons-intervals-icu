@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.5
+- Fix: sessions abroad were still read as UK time, because intervals.icu's activity list has
+  no time zone. The zone is now worked out from each activity's local and UTC start times.
+- Log wording: "warm-up before a matched activity".
+
 ## 0.9.4
 Fixes from the 0.9.2 full-year dry run:
 - Sessions abroad: Myzone times are the phone's local time. On days when intervals.icu

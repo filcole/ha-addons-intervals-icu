@@ -51,7 +51,8 @@ class Activity:
     name: str | None = None
     description: str | None = None
     tags: list[str] = field(default_factory=list)
-    timezone: str | None = None  # where it was recorded, e.g. "Europe/Rome"
+    timezone: str | None = None  # where it was recorded, e.g. "Europe/Rome", when given
+    utc_offset: timedelta | None = None  # start_date_local - start_date, when both are given
 
     @property
     def end(self) -> datetime:
