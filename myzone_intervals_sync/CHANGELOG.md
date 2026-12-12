@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0
+- Never deletes: uploads files onto existing activities (POST /activity/{id}/file).
 - Myzone source is moves.myzone.org; parser for its Activity Report CSV (per-minute HR).
 - Manual entries (Hevy) without HR get Myzone HR.
 - Merge rules (Coros wins, Myzone HR only where none, never overwrite power), FIT writer,

@@ -10,6 +10,20 @@ from app.model import Activity, HrSession, RideFile
 T0 = datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
 
 
+def _stages_fit():
+    from fit_tool.fit_file_builder import FitFileBuilder
+    from fit_tool.profile.messages.record_message import RecordMessage
+    b = FitFileBuilder(auto_define=True)
+    fitwriter._header(b, T0)
+    for t in range(120):
+        r = RecordMessage(); r.timestamp = fitwriter._ms(T0 + timedelta(seconds=t)); r.power = 200 + t
+        b.add(r)
+    return b.build().to_bytes()
+
+
+STAGES_FIT = _stages_fit()
+
+
 def act(id, start, mins, source="COROS", has_hr=True, has_streams=True):
     return Activity(id, start, mins * 60, "Ride", source, None, has_hr, has_streams)
 
@@ -43,44 +57,6 @@ def test_manual_entry_with_hr_is_left_alone():
     assert kinds(merge.plan([sess()], [], [a])) == ["skip"]
 
 
-class FakeIcu:
-    def __init__(self, put_ok):
-        self.put_ok, self.calls = put_ok, []
-
-    def put_streams(self, aid, streams):
-        self.calls.append(("put", aid, [s["type"] for s in streams]))
-        return type("R", (), {"ok": self.put_ok, "status_code": 200 if self.put_ok else 403})()
-
-    def upload(self, fn, content, name=None, external_id=None):
-        self.calls.append(("upload", name)); return {"activities": [{"id": "i99"}]}
-
-    def update(self, aid, fields):
-        self.calls.append(("update", aid, fields))
-
-    def delete(self, aid):
-        self.calls.append(("delete", aid))
-
-
-def _manual_action():
-    a = act("i3", T0, 40, source="MANUAL", has_hr=False, has_streams=False)
-    a.type, a.name, a.description = "WeightTraining", "Bulgarians", "Logged with hevyapp.com"
-    return merge.Action("add_hr_manual", "", sess(), a)
-
-
-def test_manual_hr_added_in_place_when_allowed():
-    icu = FakeIcu(True)
-    sync.add_hr_manual(icu, _manual_action())
-    assert icu.calls == [("put", "i3", ["time", "heartrate"])]
-
-
-def test_manual_hr_fallback_keeps_name_description_type():
-    icu = FakeIcu(False)
-    sync.add_hr_manual(icu, _manual_action())
-    assert ("upload", "Bulgarians") in icu.calls
-    assert ("update", "i99", {"description": "Logged with hevyapp.com", "type": "WeightTraining"}) in icu.calls
-    assert icu.calls[-1] == ("delete", "i3")
-
-
 def test_myzone_only_session_is_created():
     other = act("i4", T0 + timedelta(hours=3), 30)
     assert kinds(merge.plan([sess(label="Blaze")], [], [other])) == ["upload_hr_only"]
@@ -104,13 +80,6 @@ def test_stages_ride_already_in_intervals_not_reuploaded():
     assert kinds(merge.plan([], [ride], [up])) == []
 
 
-def test_hr_shift_between_activity_and_session():
-    s = sess()
-    a = act("i7", T0 + timedelta(seconds=60), 43, source="UPLOAD", has_hr=False)
-    hr = sync.hr_for_times(s, a, [0, 1, 2])
-    assert hr[0] == fitwriter.hr_at(s.hr, 60)
-
-
 def test_parse_activity_from_api():
     a = parse_activity({"id": "i9", "start_date": "2026-12-07T18:00:59Z", "elapsed_time": 2614,
                         "type": "Ride", "source": "UPLOAD", "device_name": "STAGES_CYCLING 1"})
@@ -118,6 +87,52 @@ def test_parse_activity_from_api():
     assert not a.has_hr and a.has_streams
     stub = parse_activity({"id": "1234", "start_date_local": "2026-12-07T18:00:00", "source": "STRAVA"})
     assert stub.is_strava_stub and not stub.has_streams
+
+
+class FakeIcu:
+    def __init__(self, fail_replace=False):
+        self.fail_replace, self.calls = fail_replace, []
+
+    def original_file(self, aid):
+        return STAGES_FIT
+
+    def replace_file(self, aid, fn, content):
+        self.calls.append(("replace", aid))
+        if self.fail_replace:
+            import requests
+            raise requests.HTTPError("nope")
+        return {}
+
+    def upload(self, fn, content, name=None, external_id=None):
+        self.calls.append(("upload", name)); return {"activities": [{"id": "i99"}]}
+
+
+def _manual_action():
+    a = act("i3", T0, 40, source="MANUAL", has_hr=False, has_streams=False)
+    a.type, a.name = "WeightTraining", "Bulgarians"
+    return merge.Action("add_hr_manual", "", sess(), a)
+
+
+def test_manual_hr_uploaded_onto_same_activity():
+    icu = FakeIcu()
+    sync.add_hr_manual(icu, _manual_action())
+    assert icu.calls == [("replace", "i3")]
+
+
+def test_stages_activity_gets_hr_in_place():
+    icu = FakeIcu()
+    a = act("i2", T0, 2, source="UPLOAD", has_hr=False)
+    sync.add_hr(icu, merge.Action("add_hr", "", sess(mins=5), a))
+    assert icu.calls == [("replace", "i2")]
+
+
+def test_strava_copy_never_deleted(monkeypatch):
+    from app import stages
+    monkeypatch.setattr(stages, "download_fit", lambda ctx, r: STAGES_FIT)
+    icu = FakeIcu(fail_replace=True)
+    stub = act("123", T0, 2, source="STRAVA", has_hr=False, has_streams=False)
+    sync.upload_ride(icu, None, merge.Action("upload_ride", "", sess(mins=5), stub, RideFile("s1", T0, 120)))
+    assert icu.calls == [("replace", "123"), ("upload", None)]
 
 
 def _records(fit):
@@ -134,15 +149,7 @@ def test_hr_only_fit_roundtrip():
 
 
 def test_ride_with_hr_keeps_power():
-    from fit_tool.fit_file_builder import FitFileBuilder
-    from fit_tool.profile.messages.record_message import RecordMessage
-    b = FitFileBuilder(auto_define=True)
-    fitwriter._header(b, T0)
-    for t in range(120):
-        r = RecordMessage(); r.timestamp = fitwriter._ms(T0 + timedelta(seconds=t)); r.power = 200 + t
-        b.add(r)
-    stages_fit = b.build().to_bytes()
-    out = [m for m in _records(fitwriter.ride_with_hr(stages_fit, sess(mins=5))) if m.name == "record"]
+    out = [m for m in _records(fitwriter.ride_with_hr(STAGES_FIT, sess(mins=5))) if m.name == "record"]
     assert out[10].get_value("power") == 210 and out[10].get_value("heart_rate") == 120
 
 

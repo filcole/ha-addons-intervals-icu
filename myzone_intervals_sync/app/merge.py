@@ -4,8 +4,9 @@ Rules agreed with Phil:
 - Coros wins. Any activity that already has heart rate is left alone.
 - Myzone heart rate is only ever added where an activity has none; power, cadence and
   everything else is never overwritten.
-- Manual entries (e.g. Hevy strength sessions) without HR get Myzone HR too; their name,
-  description and type are kept.
+- Manual entries (e.g. Hevy strength sessions) without HR get Myzone HR too.
+- Nothing is ever deleted: extra data is uploaded onto the existing activity, which keeps
+  its id, name, description, RPE, gear and comments.
 - Stages Cloud's FIT is the primary source for cycle classes; a Strava copy is replaced by it.
 - A session only Myzone has is created in intervals.icu (with the Stages ride data if
   Stages has a ride at that time).

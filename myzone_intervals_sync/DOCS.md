@@ -8,13 +8,13 @@ Each run looks back `backfill_days` and, for every Myzone session:
 |---|---|
 | an activity with heart rate (e.g. Coros) | leaves it alone (Coros wins) |
 | an activity with data but no heart rate (e.g. a Stages class FIT) | adds Myzone heart rate only; power and everything else is untouched |
-| a Strava copy, and Stages Cloud has the ride (Stages FIT is always preferred over Strava) | uploads the Stages FIT with Myzone heart rate and removes the Strava copy |
-| a manual entry with no heart rate (e.g. Hevy) | adds Myzone heart rate, keeping its name, description and type. If intervals.icu won't add streams to a manual entry, it uploads an HR file with the same details and removes the manual one |
+| a Strava copy, and Stages Cloud has the ride (Stages FIT is always preferred over Strava) | uploads the Stages FIT with Myzone heart rate onto the Strava copy |
+| a manual entry with no heart rate (e.g. Hevy) | adds Myzone heart rate to that same entry |
 | nothing | uploads the session as a heart-rate-only activity |
 
-Adding heart rate uses intervals.icu's stream update. If your account isn't allowed to do
-that, it downloads the original file, adds heart rate, uploads the new file and deletes the
-old activity.
+Nothing is ever deleted. Extra data is uploaded onto the existing activity with
+intervals.icu's file upload for an activity, so it keeps its id, name, description, RPE,
+gear and comments.
 
 ## First run: discovery
 

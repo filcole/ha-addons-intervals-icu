@@ -55,11 +55,6 @@ class Intervals:
                                       params={"types": types}))
         return {s["type"]: s.get("data") or [] for s in r.json()}
 
-    def put_streams(self, activity_id: str, streams: list[dict]) -> requests.Response:
-        """Update named streams in place. Same row count means other streams are untouched.
-        Needs an intervals.icu supporter account; callers fall back to re-uploading on 403."""
-        return self.http.put(f"{BASE}/activity/{activity_id}/streams", json=streams)
-
     def original_file(self, activity_id: str) -> bytes:
         r = self._check(self.http.get(f"{BASE}/activity/{activity_id}/file"))
         data = r.content
@@ -72,9 +67,9 @@ class Intervals:
                                        params=params, files={"file": (filename, content)}))
         return r.json()
 
-    def update(self, activity_id: str, fields: dict) -> dict:
-        r = self._check(self.http.put(f"{BASE}/activity/{activity_id}", json=fields))
-        return r.json()
-
-    def delete(self, activity_id: str) -> None:
-        self._check(self.http.delete(f"{BASE}/activity/{activity_id}"))
+    def replace_file(self, activity_id: str, filename: str, content: bytes) -> dict:
+        """Upload a new file onto an existing activity (POST /activity/{id}/file).
+        The activity keeps its id, name, RPE, gear, comments and edited intervals."""
+        r = self._check(self.http.post(f"{BASE}/activity/{activity_id}/file",
+                                       files={"file": (filename, content)}))
+        return r.json() if r.content else {}
