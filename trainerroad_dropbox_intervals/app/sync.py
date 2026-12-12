@@ -33,7 +33,7 @@ DROPBOX_CONTINUE_URL = "https://api.dropboxapi.com/2/files/list_folder/continue"
 DROPBOX_DOWNLOAD_URL = "https://content.dropboxapi.com/2/files/download"
 DROPBOX_LATEST_CURSOR_URL = "https://api.dropboxapi.com/2/files/list_folder/get_latest_cursor"
 DROPBOX_LONGPOLL_URL = "https://notify.dropboxapi.com/2/files/list_folder/longpoll"
-LONGPOLL_MAX_SECONDS = 480
+LONGPOLL_MAX_SECONDS = 300  # Dropbox allows 480, but its gateway sometimes 504s on long waits
 INTERVALS_BASE = "https://intervals.icu/api/v1"
 
 FIT_SUFFIXES = (".fit", ".fit.gz")
@@ -225,6 +225,10 @@ class Dropbox:
                            timeout=timeout + 90)
         if r.status_code == 409 and "reset" in r.text:
             raise CursorReset(r.text)
+        if r.status_code in (502, 503, 504):
+            # Dropbox's gateway gave up waiting; nothing is wrong, just poll again.
+            log.debug("Dropbox longpoll returned %s; polling again", r.status_code)
+            return {"changes": False, "backoff": 5}
         if r.status_code != 200:
             raise RuntimeError(f"Dropbox longpoll failed: {r.status_code} {r.text}")
         return r.json()

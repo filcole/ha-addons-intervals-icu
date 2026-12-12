@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.2
+- Dropbox long-poll gateway timeouts (502/503/504) are now a quiet retry instead of an error with a traceback; long-poll wait cut to 300 s.
+
 ## 0.3.1
 - TrainerRoad icon and logo (TR mark from Simple Icons, brand red #DA291C).
 

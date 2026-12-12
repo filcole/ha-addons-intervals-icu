@@ -156,3 +156,13 @@ def test_realtime_option_parsing(tmp_path, monkeypatch):
     opts.write_text('{"intervals_athlete_id":"i1","intervals_api_key":"k","dropbox_app_key":"a",'
                     '"dropbox_app_secret":"b","dropbox_refresh_token":"r"}')
     assert sync.Config.load(str(opts)).realtime is False
+
+
+def test_longpoll_gateway_timeout_is_quiet_retry():
+    class Http:
+        def post(self, url, json=None, timeout=None):
+            self.timeout = json["timeout"]
+            return FakeResp(504, "upstream request timeout")
+    d = sync.Dropbox("k", "s", "r", session=Http())
+    assert d.longpoll("cursor", 6 * 3600) == {"changes": False, "backoff": 5}
+    assert d.http.timeout == sync.LONGPOLL_MAX_SECONDS
