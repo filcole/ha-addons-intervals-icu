@@ -3,7 +3,7 @@ FROM mcr.microsoft.com/playwright/python:v1.66.0-noble
 
 LABEL \
   org.opencontainers.image.title="Myzone to intervals.icu sync" \
-  org.opencontainers.image.source="https://github.com/filcole/myzone-intervals-sync"
+  org.opencontainers.image.source="https://github.com/filcole/ha-addons-intervals-icu"
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /srv

@@ -2,7 +2,7 @@
 
 A Home Assistant app (add-on) repository with two independent add-ons. Add this
 repository once in Home Assistant (**Settings > Apps > App store > ⋮ > Repositories**,
-paste `https://github.com/filcole/myzone-intervals-sync`), then install either or both.
+paste `https://github.com/filcole/ha-addons-intervals-icu`), then install either or both.
 
 | Add-on | Folder | What it does |
 |---|---|---|

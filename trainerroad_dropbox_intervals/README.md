@@ -40,7 +40,7 @@ response is logged so you can see what happened.
 ## Install in Home Assistant
 
 1. **Settings → Add-ons → Add-on store → ⋮ → Repositories**, add
-   `https://github.com/filcole/myzone-intervals-sync`.
+   `https://github.com/filcole/ha-addons-intervals-icu`.
 
 2. Install **TrainerRoad Dropbox to intervals.icu**.
 3. On the **Configuration** tab fill in the options, then **Start**.

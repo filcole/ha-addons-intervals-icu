@@ -2,7 +2,7 @@ name: Myzone to intervals.icu sync
 version: "0.2.0"
 slug: myzone_intervals_sync
 description: Sync Myzone sessions and heart rate into intervals.icu
-url: https://github.com/filcole/myzone-intervals-sync
+url: https://github.com/filcole/ha-addons-intervals-icu
 arch:
   - aarch64
   - amd64
