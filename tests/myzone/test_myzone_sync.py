@@ -796,7 +796,7 @@ def test_new_activities_show_start_and_end_in_uk_time():
     ride = RideFile("s1", datetime(2026, 12, 7, 18, 0, 58, tzinfo=UTC), 2614)
     assert merge.Action("upload_ride", "", None, None, ride).describe().startswith("Mon 07 Dec 18:00-18:44")
     a = act("i1", T0, 30)
-    assert merge.Action("add_hr", "", sess(), a).describe().startswith("Mon 07 Dec 18:00 Cycling")
+    assert merge.Action("add_hr", "", sess(), a).describe().startswith("Mon 07 Dec 18:00-18:30 Cycling")
 
 
 def _hr_session(sid, start, profile, label):
@@ -1049,7 +1049,10 @@ def test_report_shows_each_myzone_session_with_decisions_indented(tmp_path):
     assert lines[0].startswith('MYZONE Thu 08 Jan 17:56-21:10 "Hyroxness (Gary), BodyPump (Yuliya), Wattbike')
     assert "[Gym Workout]: 194 min, avg HR 140, max 150" in lines[0]
     assert len(lines) == 4 and all(x.startswith("    ") for x in lines[1:])
-    assert lines[1].startswith("    SKIP ") and lines[2].startswith("    WOULD Thu 08 Jan 17:56-19:30 Hyroxness")
+    # in start-time order: Hyroxness, BodyPump, then the Wattbike ride (already has HR)
+    assert lines[1].startswith("    WOULD Thu 08 Jan 17:56-19:30 Hyroxness")
+    assert lines[2].startswith("    WOULD Thu 08 Jan 19:30-20:36 BodyPump")
+    assert lines[3].startswith("    SKIP  Thu 08 Jan 20:36-21:10 ")
 
 
 def test_stages_copy_of_an_activity_does_not_take_a_title_part():
