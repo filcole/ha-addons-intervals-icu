@@ -29,6 +29,7 @@ def parse_activity(a: dict) -> Activity | None:
         source=source, device=a.get("device_name"),
         has_hr=bool(a.get("average_heartrate") or a.get("icu_average_hr") or "heartrate" in streams),
         has_streams=(source or "").upper() not in ("MANUAL", "STRAVA") and duration > 0,
+        name=a.get("name"), description=a.get("description"),
     )
 
 
@@ -69,6 +70,10 @@ class Intervals:
         params = {k: v for k, v in (("name", name), ("external_id", external_id)) if v}
         r = self._check(self.http.post(f"{BASE}/athlete/{self.athlete_id}/activities",
                                        params=params, files={"file": (filename, content)}))
+        return r.json()
+
+    def update(self, activity_id: str, fields: dict) -> dict:
+        r = self._check(self.http.put(f"{BASE}/activity/{activity_id}", json=fields))
         return r.json()
 
     def delete(self, activity_id: str) -> None:

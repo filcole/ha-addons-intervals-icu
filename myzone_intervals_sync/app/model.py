@@ -43,10 +43,16 @@ class Activity:
     device: str | None
     has_hr: bool
     has_streams: bool          # False for manual entries and Strava stubs
+    name: str | None = None
+    description: str | None = None
 
     @property
     def end(self) -> datetime:
         return self.start + timedelta(seconds=self.duration_s)
+
+    @property
+    def is_manual(self) -> bool:
+        return (self.source or "").upper() == "MANUAL"
 
     @property
     def is_strava_stub(self) -> bool:

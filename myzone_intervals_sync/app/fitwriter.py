@@ -25,6 +25,7 @@ SPORTS = [
     ("pilates", Sport.TRAINING, SubSport.PILATES),
     ("blaze", Sport.HIIT, SubSport.HIIT),
     ("hiit", Sport.HIIT, SubSport.HIIT),
+    ("weighttraining", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("weight", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("strength", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("row", Sport.ROWING, SubSport.INDOOR_ROWING),
@@ -86,8 +87,8 @@ def _header(builder: FitFileBuilder, start: datetime) -> None:
     builder.add_all([fid, ev])
 
 
-def hr_only_fit(s: HrSession) -> bytes:
-    sport, sub = sport_for(s.activity)
+def hr_only_fit(s: HrSession, label: str | None = None) -> bytes:
+    sport, sub = sport_for(label or s.activity)
     b = FitFileBuilder(auto_define=True, min_string_size=50)
     _header(b, s.start)
     hrs = []

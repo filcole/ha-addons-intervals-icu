@@ -33,9 +33,52 @@ def test_stages_upload_without_hr_gets_myzone_hr():
     assert x.kind == "add_hr" and x.activity.id == "i2"
 
 
-def test_manual_entry_is_left_alone():
+def test_manual_hevy_entry_gets_hr():
     a = act("i3", T0, 40, source="MANUAL", has_hr=False, has_streams=False)
+    assert kinds(merge.plan([sess()], [], [a])) == ["add_hr_manual"]
+
+
+def test_manual_entry_with_hr_is_left_alone():
+    a = act("i3", T0, 40, source="MANUAL", has_hr=True, has_streams=False)
     assert kinds(merge.plan([sess()], [], [a])) == ["skip"]
+
+
+class FakeIcu:
+    def __init__(self, put_ok):
+        self.put_ok, self.calls = put_ok, []
+
+    def put_streams(self, aid, streams):
+        self.calls.append(("put", aid, [s["type"] for s in streams]))
+        return type("R", (), {"ok": self.put_ok, "status_code": 200 if self.put_ok else 403})()
+
+    def upload(self, fn, content, name=None, external_id=None):
+        self.calls.append(("upload", name)); return {"activities": [{"id": "i99"}]}
+
+    def update(self, aid, fields):
+        self.calls.append(("update", aid, fields))
+
+    def delete(self, aid):
+        self.calls.append(("delete", aid))
+
+
+def _manual_action():
+    a = act("i3", T0, 40, source="MANUAL", has_hr=False, has_streams=False)
+    a.type, a.name, a.description = "WeightTraining", "Bulgarians", "Logged with hevyapp.com"
+    return merge.Action("add_hr_manual", "", sess(), a)
+
+
+def test_manual_hr_added_in_place_when_allowed():
+    icu = FakeIcu(True)
+    sync.add_hr_manual(icu, _manual_action())
+    assert icu.calls == [("put", "i3", ["time", "heartrate"])]
+
+
+def test_manual_hr_fallback_keeps_name_description_type():
+    icu = FakeIcu(False)
+    sync.add_hr_manual(icu, _manual_action())
+    assert ("upload", "Bulgarians") in icu.calls
+    assert ("update", "i99", {"description": "Logged with hevyapp.com", "type": "WeightTraining"}) in icu.calls
+    assert icu.calls[-1] == ("delete", "i3")
 
 
 def test_myzone_only_session_is_created():

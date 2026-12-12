@@ -4,6 +4,9 @@ Rules agreed with Phil:
 - Coros wins. Any activity that already has heart rate is left alone.
 - Myzone heart rate is only ever added where an activity has none; power, cadence and
   everything else is never overwritten.
+- Manual entries (e.g. Hevy strength sessions) without HR get Myzone HR too; their name,
+  description and type are kept.
+- Stages Cloud's FIT is the primary source for cycle classes; a Strava copy is replaced by it.
 - A session only Myzone has is created in intervals.icu (with the Stages ride data if
   Stages has a ride at that time).
 """
@@ -33,7 +36,7 @@ def best_match(start: datetime, end: datetime, items: list, min_overlap: float =
 
 @dataclass
 class Action:
-    kind: str                  # add_hr | upload_ride | upload_hr_only | skip
+    kind: str                  # add_hr | add_hr_manual | upload_ride | upload_hr_only | skip
     reason: str
     session: HrSession | None = None
     activity: Activity | None = None
@@ -60,6 +63,8 @@ def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Acti
             actions.append(Action("skip", f"{act.source or 'existing'} activity already has HR", s, act))
         elif act and act.has_streams:
             actions.append(Action("add_hr", "activity has no HR; adding Myzone HR only", s, act))
+        elif act and act.is_manual:
+            actions.append(Action("add_hr_manual", "manual entry (e.g. Hevy) has no HR; adding Myzone HR", s, act))
         elif act and act.is_strava_stub and ride:
             actions.append(Action("upload_ride", "replace Strava copy with Stages FIT + Myzone HR", s, act, ride))
         elif act:

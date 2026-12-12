@@ -49,9 +49,35 @@ def add_hr(icu: Intervals, a: Action) -> str:
     return f"re-uploaded {a.activity.id} with HR: {res}"
 
 
+def add_hr_manual(icu: Intervals, a: Action) -> str:
+    """Manual entries have no streams. Try adding time + HR streams in place (keeps any logged
+    sets); if refused, upload an HR file carrying the same name, description and type, then
+    remove the manual entry."""
+    act, s = a.activity, a.session
+    times = list(range(0, max(act.duration_s, 1)))
+    hr = hr_for_times(s, act, times)
+    if not any(hr):
+        return "no Myzone HR overlaps this entry; nothing added"
+    r = icu.put_streams(act.id, [{"type": "time", "data": times}, {"type": "heartrate", "data": hr}])
+    if r.ok:
+        return f"added HR to manual entry {act.id}"
+    log.info("Stream update on manual entry refused (%s); replacing %s with an HR file", r.status_code, act.id)
+    fit = fitwriter.hr_only_fit(s, label=act.type or s.activity)
+    res = icu.upload(f"myzone-{s.source_id}.fit", fit, name=act.name, external_id=f"myzone-{s.source_id}")
+    new_ids = [x.get("id") for x in (res.get("activities") or [])] if isinstance(res, dict) else []
+    for nid in new_ids:
+        icu.update(nid, {k: v for k, v in (("description", act.description), ("type", act.type)) if v})
+    if new_ids:
+        icu.delete(act.id)
+        return f"replaced manual entry {act.id} with {new_ids}"
+    return f"uploaded HR file but kept manual entry {act.id}: {res}"
+
+
 def apply(icu: Intervals, ctx, a: Action) -> str:
     if a.kind == "add_hr":
         return add_hr(icu, a)
+    if a.kind == "add_hr_manual":
+        return add_hr_manual(icu, a)
     if a.kind == "upload_hr_only":
         fit = fitwriter.hr_only_fit(a.session)
         return f"uploaded {icu.upload(f'myzone-{a.session.source_id}.fit', fit, name=a.session.activity, external_id=f'myzone-{a.session.source_id}')}"
