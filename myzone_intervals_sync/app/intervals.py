@@ -44,6 +44,7 @@ def parse_activity(a: dict) -> Activity | None:
         has_hr=bool(a.get("average_heartrate") or a.get("icu_average_hr") or "heartrate" in streams),
         has_streams=(source or "").upper() not in ("MANUAL", "STRAVA") and duration > 0,
         name=a.get("name"),
+        tags=list(a.get("tags") or []),
         description=a.get("description"),
     )
 

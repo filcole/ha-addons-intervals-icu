@@ -924,7 +924,7 @@ def test_leftover_parts_named_in_title_order():
     new = [a for a in out if a.kind == "upload_hr_only"]
     assert [a.session.activity for a in new] == ["Hyroxness (Gary)", "BodyPump (Yuliya)"]
     assert [fitwriter.icu_label(*fitwriter.sport_for_session(a.session)) for a in new] == [
-        "HighIntensityIntervalTraining",
+        "Crossfit",
         "WeightTraining",
     ]
     hy, bp = new
@@ -960,3 +960,29 @@ def test_one_title_part_never_splits_into_two_classes():
     t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
     out = merge.plan([_hr_session("m", t0, [(150, 130)], "BodyPump (Yuliya)")], [], [], _tt_jan())
     assert [a.session.activity for a in out] == ["BodyPump (Yuliya)"]
+
+
+def test_hyrox_new_workout_is_crossfit_with_tag():
+    icu = FakeIcu()
+    a = merge.Action("upload_hr_only", "", sess(label="Hyroxness (Gary)"))
+    assert "type Crossfit, tags Hyrox" in a.describe()
+    sync.apply(icu, None, a)
+    assert icu.calls[-1] == ("update", "i99", {"name": "Hyroxness (Gary)", "tags": ["Hyrox"], "type": "Crossfit"})
+
+
+def test_existing_activity_gets_hyrox_tag_only_when_title_says_so():
+    t0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(60, 150)], "Hyrox sim")
+    coros = Activity("i7", t0, 60 * 60, "Workout", "COROS", None, True, True, "Evening Workout")
+    coros.tags = ["gym"]
+    out = merge.plan([s], [], [coros])
+    [tag] = [a for a in out if a.kind == "add_tag"]
+    assert tag.tags == ["Hyrox"] and 'name "Evening Workout" and type Workout unchanged' in tag.describe()
+    icu = FakeIcu()
+    sync.apply(icu, None, tag)
+    assert icu.calls == [("update", "i7", {"tags": ["Hyrox", "gym"]})]
+    assert sync._key(tag) == "tag:i7:Hyrox"
+    coros.tags = ["Hyrox"]  # already tagged: nothing to do
+    assert not [a for a in merge.plan([s], [], [coros]) if a.kind == "add_tag"]
+    plain = _hr_session("m2", t0, [(60, 150)], "Circuits")
+    assert not [a for a in merge.plan([plain], [], [coros]) if a.kind == "add_tag"]

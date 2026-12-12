@@ -14,10 +14,11 @@ Rules agreed with Phil:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .fitwriter import tags_for
 from .model import Activity, HrSession, RideFile
 
 MIN_OVERLAP = 0.5  # share of the shorter of the two that must overlap to count as a match
@@ -46,12 +47,15 @@ def best_match(start: datetime, end: datetime, items: list, min_overlap: float =
 
 @dataclass
 class Action:
-    kind: str  # add_hr | add_hr_manual | upload_ride | upload_hr_only | skip
+    kind: str  # add_hr | add_hr_manual | upload_ride | upload_hr_only | add_tag | skip
     reason: str
     session: HrSession | None = None
     activity: Activity | None = None
     ride: RideFile | None = None
-    created_id: str | None = None  # set by sync.apply when a new intervals.icu activity is made
+    created_id: str | None = None
+    tags: list[str] = field(
+        default_factory=list
+    )  # for add_tag  # set by sync.apply when a new intervals.icu activity is made
 
     def changes(self) -> str:
         """What the name and type end up as in intervals.icu."""
@@ -61,8 +65,13 @@ class Action:
             return ""
         if self.kind == "upload_hr_only":
             assert self.session is not None
-            return f'new: name "{self.session.activity}", type {icu_label(*sport_for_session(self.session))}'
+            tags = tags_for(self.session.activity)
+            extra = f", tags {', '.join(tags)}" if tags else ""
+            return f'new: name "{self.session.activity}", type {icu_label(*sport_for_session(self.session))}{extra}'
         a = self.activity
+        if self.kind == "add_tag" and a:
+            return f'tags {", ".join(self.tags)} added; name "{a.name or "?"}" and type {a.type or "?"} unchanged'
+
         if a:
             return f'name "{a.name or "?"}" and type {a.type or "?"} unchanged'
         return "new: Stages ride, name and type from the Stages FIT"
@@ -185,27 +194,37 @@ def _title_layout(title: str, acts: list[Activity], rides: list[RideFile] | None
     """Split the Myzone title into parts and match parts to the matched activities. A part is
     accounted for when it shares a word with an activity's name, or is the same kind of workout
     (a "Southsea Parkrun" part and a Coros run; a "Wattbike ..." part and a TrainerRoad ride).
-    Returns (parts, {part index: (start, end) of its activity})."""
+    Returns (parts, {part index: (start, end)}, {part index: intervals.icu activity})."""
     from . import timetable as tt
 
     parts = tt.title_parts(title)
-    pool: list[tuple[set[str], str | None, datetime, datetime]] = [
-        (tt._words(a.name or ""), _kind(a.type), a.start, a.end) for a in acts
-    ] + [(set(), "Ride", r.start, r.end) for r in rides or []]
+    pool: list[tuple[set[str], str | None, datetime, datetime, Activity | None]] = [
+        (tt._words(a.name or ""), _kind(a.type), a.start, a.end, a) for a in acts
+    ] + [(set(), "Ride", r.start, r.end, None) for r in rides or []]
     matched: dict[int, tuple[datetime, datetime]] = {}
+    owners: dict[int, Activity] = {}
     for i, p in enumerate(parts):
         words, kind = tt._words(p), _part_kind(p)
-        hit = next((j for j, (w, k, _, _) in enumerate(pool) if (words & w) or (kind and kind == k)), None)
+        hit = next((j for j, (w, k, *_) in enumerate(pool) if (words & w) or (kind and kind == k)), None)
         if hit is not None:
-            _, _, a, b = pool.pop(hit)  # each activity accounts for one part
+            _, _, a, b, obj = pool.pop(hit)  # each activity accounts for one part
             matched[i] = (a, b)
-    return parts, matched
+            if obj is not None:
+                owners[i] = obj
+    free = [i for i in range(len(parts)) if i not in matched]
+    if len(free) == 1 and len(pool) == 1:
+        # One part and one activity left over: they must be the same thing.
+        _, _, a, b, obj = pool.pop()
+        matched[free[0]] = (a, b)
+        if obj is not None:
+            owners[free[0]] = obj
+    return parts, matched, owners
 
 
 def _leftover_parts(title: str, acts: list[Activity], rides: int = 0) -> list[str]:
     """Title parts not accounted for by the matched activities."""
     fake = [RideFile("r", datetime.min.replace(tzinfo=UTC), 0) for _ in range(rides)]
-    parts, matched = _title_layout(title, acts, fake)
+    parts, matched, _ = _title_layout(title, acts, fake)
     return [p for i, p in enumerate(parts) if i not in matched]
 
 
@@ -330,7 +349,13 @@ def plan(
         # Belt left on before/after/between the matched activities: those minutes are another
         # class or workout nobody else recorded, so they become their own HR-only workouts.
         covered = [(i.start, i.end) for i in [*acts, *sess_rides]]
-        parts, matched = _title_layout(s.activity, acts, sess_rides)
+        parts, matched, owners = _title_layout(s.activity, acts, sess_rides)
+        # Tags from Phil's own title words (e.g. Hyrox) go onto the activity that part matched;
+        # its name and type stay as they are.
+        for i, act in owners.items():
+            new_tags = [tg for tg in tags_for(parts[i]) if tg not in act.tags]
+            if new_tags:
+                actions.append(Action("add_tag", f"Myzone title says {parts[i]!r}", s, act, tags=new_tags))
         used: set[int] = set()
         reference = [b for w0, w1 in covered for _, b in clip(s, w0, w1).hr]
         for a, b in gaps(s.start, s.end, covered):

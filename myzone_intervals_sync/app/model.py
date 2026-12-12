@@ -50,6 +50,7 @@ class Activity:
     has_streams: bool  # False for manual entries and Strava stubs
     name: str | None = None
     description: str | None = None
+    tags: list[str] = field(default_factory=list)
 
     @property
     def end(self) -> datetime:
