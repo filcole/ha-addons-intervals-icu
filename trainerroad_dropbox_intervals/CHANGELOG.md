@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (moved)
+## 0.3.0
 - Now lives in filcole/ha-addons-intervals-icu alongside the Myzone add-on. Add that repository in Home Assistant; options and behaviour are unchanged.
 
 ## 0.2.0
