@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+- Logging now goes to stdout like the TrainerRoad add-on, so INFO lines (version, progress,
+  WOULD/SKIP plan) show in the Home Assistant log. A startup line is printed before anything else.
+- Each run's plan is also saved to share/myzone_sync/last_run.txt.
+
 ## 0.6.0
 - David Lloyd class timetable (club_id option, 53 = Port Solent, 0 = off). Fetched each run and
   cached in /data, since the API only lists upcoming classes; older days use the same weekday

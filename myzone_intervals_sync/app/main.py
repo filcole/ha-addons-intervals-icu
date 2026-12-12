@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -45,9 +46,14 @@ def _version() -> str:
 
 
 def main() -> None:
+    print(f"Myzone to intervals.icu sync {_version()}: starting", flush=True)
     cfg = Config.load()
-    logging.basicConfig(level=cfg.log_level.upper(),
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Same setup as the TrainerRoad add-on, whose INFO lines show up in Home Assistant:
+    # stdout, line by line, replacing any handler set up earlier.
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logging.basicConfig(level=getattr(logging, cfg.log_level.upper(), logging.INFO),
+                        handlers=[handler], force=True)
     log.info("Myzone to intervals.icu sync version %s starting (discovery=%s)", _version(), cfg.discovery)
     if cfg.discovery:
         run_discovery(cfg)

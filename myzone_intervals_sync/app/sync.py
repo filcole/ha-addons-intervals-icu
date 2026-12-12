@@ -71,6 +71,19 @@ def apply(icu: Intervals, ctx, a: Action) -> str:
     return "skipped"
 
 
+def _write_report(cfg: Config, actions: list[Action]) -> None:
+    """Also save the plan as a text file (share/myzone_sync/last_run.txt), easy to read or send."""
+    try:
+        path = Path(cfg.share_dir) / "last_run.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        mode = "DRY RUN (nothing changed)" if cfg.dry_run else "LIVE"
+        lines = [f"{datetime.now():%Y-%m-%d %H:%M} {mode}: {len(actions)} actions"]
+        lines += [("WOULD " if cfg.dry_run and a.kind != "skip" else "") + a.describe() for a in actions]
+        path.write_text("\n".join(lines) + "\n")
+    except OSError as e:
+        log.warning("Could not write the run report: %s", e)
+
+
 def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None = None) -> list[Action]:
     today = today or date.today()
     oldest = today - timedelta(days=cfg.backfill_days)
@@ -114,5 +127,6 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
         except Exception:
             log.exception("FAILED %s", a.describe())
     state.save()
+    _write_report(cfg, actions)
     log.info("Sync pass done: %d actions. Next run in %d minutes.", len(actions), cfg.poll_interval_minutes)
     return actions
