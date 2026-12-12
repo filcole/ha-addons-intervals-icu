@@ -1219,3 +1219,24 @@ def test_library_debug_lines_are_quiet():
     assert not logging.getLogger("urllib3.connectionpool").isEnabledFor(logging.DEBUG)
     assert not logging.getLogger("asyncio").isEnabledFor(logging.INFO)
     assert logging.getLogger("urllib3").isEnabledFor(logging.WARNING)
+
+
+def test_long_belt_on_time_is_trimmed_to_the_named_class():
+    # 1 Feb: belt on 11:21-13:23 for a 60-minute BodyPump at 11:30
+    t0 = datetime(2026, 2, 1, 11, 21, tzinfo=UTC)
+    s = _hr_session("m", t0, [(9, 70), (60, 100), (53, 65)], "BodyPump (Yuliya)")
+    tt = _day_tt("2026-02-01", [("11:30", 60, "BODYPUMP", "Yuliya")])
+    [a] = merge.plan([s], [], [], tt)
+    assert (f"{a.session.start:%H:%M}", f"{a.session.end:%H:%M}") == ("11:25", "12:35")
+    assert "trimmed from 122 min to the class" in a.reason and a.session.activity == "BodyPump (Yuliya)"
+    short = _hr_session("m2", t0, [(75, 100)], "BodyPump (Yuliya)")  # a few minutes either side: kept whole
+    [b] = merge.plan([short], [], [], tt)
+    assert b.session.start == t0 and "trimmed" not in b.reason
+
+
+def test_truncated_blaze_tag_with_odd_spacing_is_dropped():
+    from app.myzone_csv import clean_title
+
+    nbsp = chr(160)
+    assert clean_title(f"Stiff Back Blaze Turbo (Sam) (BLAZE{nbsp}TURBO") == "Stiff Back Blaze Turbo (Sam)"
+    assert clean_title("Blaze (Sam) (BLAZE  45)") == "Blaze (Sam)"
