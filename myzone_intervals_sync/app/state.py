@@ -1,9 +1,10 @@
 """Remember what has been done, so nothing is uploaded or changed twice."""
+
 from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -22,7 +23,7 @@ class State:
         return key in self.data["done"]
 
     def record(self, key: str, **info) -> None:
-        self.data["done"][key] = {"at": datetime.now(timezone.utc).isoformat(), **info}
+        self.data["done"][key] = {"at": datetime.now(UTC).isoformat(), **info}
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

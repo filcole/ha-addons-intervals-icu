@@ -8,6 +8,7 @@ So columns are found from the ends instead of by fixed index: start and end are 
 two, the date is the first YYYY-MM-DD field, duration (minutes) is 6 before the date, and
 the name is everything between End and the belt number (9 before the date).
 """
+
 from __future__ import annotations
 
 import csv
@@ -43,10 +44,9 @@ def parse_summary(row: list[str], zone) -> HrSession | None:
         minutes = int(float(row[d - 6] or 0))
     except ValueError:
         minutes = 0
-    name = ",".join(row[2:d - 8]).strip()
+    name = ",".join(row[2 : d - 8]).strip()
     duration = max(minutes * 60, int((end - start).total_seconds()))
-    return HrSession(source_id=start.strftime("%Y-%m-%dT%H:%M"), start=start,
-                     duration_s=duration, activity=name)
+    return HrSession(source_id=start.strftime("%Y-%m-%dT%H:%M"), start=start, duration_s=duration, activity=name)
 
 
 def parse(text: str, tz: str = "Europe/London") -> list[HrSession]:

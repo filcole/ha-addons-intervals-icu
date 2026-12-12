@@ -18,10 +18,11 @@ import os
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import requests
 
@@ -45,6 +46,7 @@ TIMEOUT = 60
 # Config
 # --------------------------------------------------------------------------
 
+
 @dataclass
 class Config:
     intervals_athlete_id: str
@@ -60,7 +62,7 @@ class Config:
     log_level: str = "INFO"
 
     @classmethod
-    def load(cls, options_path: str | None = None) -> "Config":
+    def load(cls, options_path: str | None = None) -> Config:
         """Load from a Home Assistant options.json if present, else env vars."""
         data: dict[str, Any] = {}
         path = options_path or os.environ.get("OPTIONS_FILE", "/data/options.json")
@@ -82,9 +84,17 @@ class Config:
         for key, env in env_map.items():
             if env in os.environ and os.environ[env] != "":
                 data[key] = os.environ[env]
-        missing = [k for k in ("intervals_athlete_id", "intervals_api_key",
-                               "dropbox_app_key", "dropbox_app_secret",
-                               "dropbox_refresh_token") if not data.get(k)]
+        missing = [
+            k
+            for k in (
+                "intervals_athlete_id",
+                "intervals_api_key",
+                "dropbox_app_key",
+                "dropbox_app_secret",
+                "dropbox_refresh_token",
+            )
+            if not data.get(k)
+        ]
         if missing:
             raise SystemExit(f"Missing required settings: {', '.join(missing)}")
         cfg = cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
@@ -100,6 +110,7 @@ class Config:
 # --------------------------------------------------------------------------
 # State
 # --------------------------------------------------------------------------
+
 
 class State:
     """JSON state: which Dropbox files have been handled.
@@ -157,13 +168,13 @@ class State:
 # Dropbox
 # --------------------------------------------------------------------------
 
+
 class CursorReset(Exception):
     """The Dropbox cursor is no longer valid; get a new one."""
 
 
 class Dropbox:
-    def __init__(self, app_key: str, app_secret: str, refresh_token: str,
-                 session: requests.Session | None = None):
+    def __init__(self, app_key: str, app_secret: str, refresh_token: str, session: requests.Session | None = None):
         self.app_key = app_key
         self.app_secret = app_secret
         self.refresh_token = refresh_token
@@ -174,10 +185,15 @@ class Dropbox:
     def _access_token(self) -> str:
         if self._token and time.time() < self._token_expiry - 60:
             return self._token
-        r = self.http.post(DROPBOX_TOKEN_URL, data={
-            "grant_type": "refresh_token",
-            "refresh_token": self.refresh_token,
-        }, auth=(self.app_key, self.app_secret), timeout=TIMEOUT)
+        r = self.http.post(
+            DROPBOX_TOKEN_URL,
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": self.refresh_token,
+            },
+            auth=(self.app_key, self.app_secret),
+            timeout=TIMEOUT,
+        )
         if r.status_code != 200:
             raise RuntimeError(f"Dropbox token refresh failed: {r.status_code} {r.text}")
         body = r.json()
@@ -190,16 +206,24 @@ class Dropbox:
 
     def list_files(self, folder: str) -> list[dict[str, Any]]:
         """All file entries under folder (recursive)."""
-        r = self.http.post(DROPBOX_LIST_URL, headers=self._headers(), json={
-            "path": folder, "recursive": True, "limit": 2000,
-        }, timeout=TIMEOUT)
+        r = self.http.post(
+            DROPBOX_LIST_URL,
+            headers=self._headers(),
+            json={
+                "path": folder,
+                "recursive": True,
+                "limit": 2000,
+            },
+            timeout=TIMEOUT,
+        )
         if r.status_code != 200:
             raise RuntimeError(f"Dropbox list_folder failed for '{folder}': {r.status_code} {r.text}")
         body = r.json()
         entries = list(body.get("entries", []))
         while body.get("has_more"):
-            r = self.http.post(DROPBOX_CONTINUE_URL, headers=self._headers(),
-                               json={"cursor": body["cursor"]}, timeout=TIMEOUT)
+            r = self.http.post(
+                DROPBOX_CONTINUE_URL, headers=self._headers(), json={"cursor": body["cursor"]}, timeout=TIMEOUT
+            )
             if r.status_code != 200:
                 raise RuntimeError(f"Dropbox list_folder/continue failed: {r.status_code} {r.text}")
             body = r.json()
@@ -207,9 +231,15 @@ class Dropbox:
         return [e for e in entries if e.get(".tag") == "file"]
 
     def latest_cursor(self, folder: str) -> str:
-        r = self.http.post(DROPBOX_LATEST_CURSOR_URL, headers=self._headers(), json={
-            "path": folder, "recursive": True,
-        }, timeout=TIMEOUT)
+        r = self.http.post(
+            DROPBOX_LATEST_CURSOR_URL,
+            headers=self._headers(),
+            json={
+                "path": folder,
+                "recursive": True,
+            },
+            timeout=TIMEOUT,
+        )
         if r.status_code != 200:
             raise RuntimeError(f"Dropbox get_latest_cursor failed: {r.status_code} {r.text}")
         return r.json()["cursor"]
@@ -221,8 +251,7 @@ class Dropbox:
         cursor has expired.
         """
         timeout = max(30, min(LONGPOLL_MAX_SECONDS, int(timeout)))
-        r = self.http.post(DROPBOX_LONGPOLL_URL, json={"cursor": cursor, "timeout": timeout},
-                           timeout=timeout + 90)
+        r = self.http.post(DROPBOX_LONGPOLL_URL, json={"cursor": cursor, "timeout": timeout}, timeout=timeout + 90)
         if r.status_code == 409 and "reset" in r.text:
             raise CursorReset(r.text)
         if r.status_code in (502, 503, 504):
@@ -246,6 +275,7 @@ class Dropbox:
 # intervals.icu
 # --------------------------------------------------------------------------
 
+
 class Intervals:
     def __init__(self, athlete_id: str, api_key: str, session: requests.Session | None = None):
         self.athlete_id = athlete_id
@@ -254,17 +284,18 @@ class Intervals:
 
     def upload(self, filename: str, content: bytes) -> requests.Response:
         url = f"{INTERVALS_BASE}/athlete/{self.athlete_id}/activities"
-        return self.http.post(url, auth=self.auth,
-                              files={"file": (filename, content, "application/octet-stream")},
-                              timeout=TIMEOUT)
+        return self.http.post(
+            url, auth=self.auth, files={"file": (filename, content, "application/octet-stream")}, timeout=TIMEOUT
+        )
 
 
 # --------------------------------------------------------------------------
 # Sync
 # --------------------------------------------------------------------------
 
+
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -289,19 +320,24 @@ def _summarise(resp: requests.Response) -> Any:
         return resp.text[:2000]
 
 
-def sync_once(cfg: Config, dropbox: Dropbox, intervals: Intervals, state: State,
-              dry_run: bool = False) -> dict[str, int]:
+def sync_once(
+    cfg: Config, dropbox: Dropbox, intervals: Intervals, state: State, dry_run: bool = False
+) -> dict[str, int]:
     """One pass over the Dropbox folder. Returns counts by outcome."""
     counts = {"uploaded": 0, "skipped_backfill": 0, "already_done": 0, "errors": 0}
-    entries = sorted((e for e in dropbox.list_files(cfg.dropbox_folder) if _is_fit(e)),
-                     key=lambda e: _file_time(e) or datetime.min.replace(tzinfo=timezone.utc))
+    entries = sorted(
+        (e for e in dropbox.list_files(cfg.dropbox_folder) if _is_fit(e)),
+        key=lambda e: _file_time(e) or datetime.min.replace(tzinfo=UTC),
+    )
     log.info("Found %d .fit files in Dropbox folder '%s'", len(entries), cfg.dropbox_folder or "/")
 
     first_run = not state.initialised
     cutoff = _now() - timedelta(days=cfg.backfill_days)
     if first_run:
-        log.info("First run: backfilling files since %s, older files are marked skipped",
-                 cutoff.isoformat(timespec="minutes"))
+        log.info(
+            "First run: backfilling files since %s, older files are marked skipped",
+            cutoff.isoformat(timespec="minutes"),
+        )
 
     for e in entries:
         fid, path, chash = e["id"], e.get("path_display", e["name"]), e.get("content_hash")
@@ -311,8 +347,7 @@ def sync_once(cfg: Config, dropbox: Dropbox, intervals: Intervals, state: State,
 
         ftime = _file_time(e)
         if first_run and ftime and ftime < cutoff:
-            state.record(fid, path=path, content_hash=chash, status="skipped_backfill",
-                         file_time=ftime.isoformat())
+            state.record(fid, path=path, content_hash=chash, status="skipped_backfill", file_time=ftime.isoformat())
             counts["skipped_backfill"] += 1
             continue
 
@@ -330,22 +365,40 @@ def sync_once(cfg: Config, dropbox: Dropbox, intervals: Intervals, state: State,
                 # The response shows the activity id(s); if intervals.icu treated it
                 # as a duplicate of the Strava copy this is where it shows up.
                 log.info("Uploaded %s -> HTTP %s: %s", path, resp.status_code, json.dumps(body))
-                state.record(fid, path=path, content_hash=chash, status="uploaded",
-                             attempts=attempts, file_time=ftime.isoformat() if ftime else None,
-                             http_status=resp.status_code, response=body)
+                state.record(
+                    fid,
+                    path=path,
+                    content_hash=chash,
+                    status="uploaded",
+                    attempts=attempts,
+                    file_time=ftime.isoformat() if ftime else None,
+                    http_status=resp.status_code,
+                    response=body,
+                )
                 counts["uploaded"] += 1
             else:
-                log.error("Upload of %s failed (attempt %d) -> HTTP %s: %s",
-                          path, attempts, resp.status_code, json.dumps(body))
+                log.error(
+                    "Upload of %s failed (attempt %d) -> HTTP %s: %s",
+                    path,
+                    attempts,
+                    resp.status_code,
+                    json.dumps(body),
+                )
                 status = "failed" if attempts >= MAX_ATTEMPTS else "pending"
-                state.record(fid, path=path, content_hash=chash, status=status,
-                             attempts=attempts, http_status=resp.status_code, response=body)
+                state.record(
+                    fid,
+                    path=path,
+                    content_hash=chash,
+                    status=status,
+                    attempts=attempts,
+                    http_status=resp.status_code,
+                    response=body,
+                )
                 counts["errors"] += 1
         except Exception as exc:  # network errors etc.; retry next pass
             log.exception("Error handling %s (attempt %d): %s", path, attempts, exc)
             status = "failed" if attempts >= MAX_ATTEMPTS else "pending"
-            state.record(fid, path=path, content_hash=chash, status=status,
-                         attempts=attempts, error=str(exc))
+            state.record(fid, path=path, content_hash=chash, status=status, attempts=attempts, error=str(exc))
             counts["errors"] += 1
         state.save()  # save after each file so a crash never causes a re-upload
 
@@ -365,8 +418,11 @@ def main(argv: Iterable[str] | None = None) -> int:
     args = p.parse_args(list(argv) if argv is not None else None)
 
     cfg = Config.load(args.options)
-    logging.basicConfig(level=getattr(logging, str(cfg.log_level).upper(), logging.INFO),
-                        format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
+    logging.basicConfig(
+        level=getattr(logging, str(cfg.log_level).upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(message)s",
+        stream=sys.stdout,
+    )
 
     dropbox = Dropbox(cfg.dropbox_app_key, cfg.dropbox_app_secret, cfg.dropbox_refresh_token)
     intervals = Intervals(cfg.intervals_athlete_id, cfg.intervals_api_key)
@@ -392,8 +448,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     return 0
 
 
-def watch(cfg: Config, dropbox: Dropbox, run_sync, settle_seconds: int = 10,
-          max_loops: int | None = None) -> None:
+def watch(cfg: Config, dropbox: Dropbox, run_sync, settle_seconds: int = 10, max_loops: int | None = None) -> None:
     """Sync whenever Dropbox reports a change, plus a full sync every poll interval.
 
     Uses Dropbox long-polling, so no inbound connection or public URL is needed.
@@ -430,6 +485,7 @@ def watch(cfg: Config, dropbox: Dropbox, run_sync, settle_seconds: int = 10,
             log.exception("Watch loop error; retrying in 60s")
             cursor = None
             time.sleep(60)
+
 
 if __name__ == "__main__":
     sys.exit(main())

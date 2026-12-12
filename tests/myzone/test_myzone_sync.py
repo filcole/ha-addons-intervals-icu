@@ -1,5 +1,5 @@
 import io
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import fitdecode
 
@@ -7,16 +7,19 @@ from app import fitwriter, merge, sync
 from app.intervals import parse_activity
 from app.model import Activity, HrSession, RideFile
 
-T0 = datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 12, 7, 18, 0, tzinfo=UTC)
 
 
 def _stages_fit():
     from fit_tool.fit_file_builder import FitFileBuilder
     from fit_tool.profile.messages.record_message import RecordMessage
+
     b = FitFileBuilder(auto_define=True)
     fitwriter._header(b, T0)
     for t in range(120):
-        r = RecordMessage(); r.timestamp = fitwriter._ms(T0 + timedelta(seconds=t)); r.power = 200 + t
+        r = RecordMessage()
+        r.timestamp = fitwriter._ms(T0 + timedelta(seconds=t))
+        r.power = 200 + t
         b.add(r)
     return b.build().to_bytes()
 
@@ -81,9 +84,17 @@ def test_stages_ride_already_in_intervals_not_reuploaded():
 
 
 def test_parse_activity_from_api():
-    a = parse_activity({"id": "i9", "start_date": "2026-12-07T18:00:59Z", "elapsed_time": 2614,
-                        "type": "Ride", "source": "UPLOAD", "device_name": "STAGES_CYCLING 1"})
-    assert a.start == datetime(2026, 12, 7, 18, 0, 59, tzinfo=timezone.utc)
+    a = parse_activity(
+        {
+            "id": "i9",
+            "start_date": "2026-12-07T18:00:59Z",
+            "elapsed_time": 2614,
+            "type": "Ride",
+            "source": "UPLOAD",
+            "device_name": "STAGES_CYCLING 1",
+        }
+    )
+    assert a.start == datetime(2026, 12, 7, 18, 0, 59, tzinfo=UTC)
     assert not a.has_hr and a.has_streams
     stub = parse_activity({"id": "1234", "start_date_local": "2026-12-07T18:00:00", "source": "STRAVA"})
     assert stub.is_strava_stub and not stub.has_streams
@@ -100,11 +111,13 @@ class FakeIcu:
         self.calls.append(("replace", aid))
         if self.fail_replace:
             import requests
+
             raise requests.HTTPError("nope")
         return {}
 
     def upload(self, fn, content, name=None, external_id=None):
-        self.calls.append(("upload", name)); return {"activities": [{"id": "i99"}]}
+        self.calls.append(("upload", name))
+        return {"activities": [{"id": "i99"}]}
 
     def update(self, id, **fields):
         fields = {k: v for k, v in fields.items() if v}
@@ -121,8 +134,7 @@ def _manual_action():
 def test_manual_hr_uploaded_onto_same_activity():
     icu = FakeIcu()
     sync.add_hr_manual(icu, _manual_action())
-    assert icu.calls == [("replace", "i3"),
-                         ("update", "i3", {"name": "Bulgarians", "type": "WeightTraining"})]
+    assert icu.calls == [("replace", "i3"), ("update", "i3", {"name": "Bulgarians", "type": "WeightTraining"})]
 
 
 def test_stages_activity_gets_hr_in_place():
@@ -134,6 +146,7 @@ def test_stages_activity_gets_hr_in_place():
 
 def test_strava_copy_never_deleted(monkeypatch):
     from app import stages
+
     monkeypatch.setattr(stages, "download_fit", lambda ctx, r: STAGES_FIT)
     icu = FakeIcu(fail_replace=True)
     stub = act("123", T0, 2, source="STRAVA", has_hr=False, has_streams=False)
@@ -161,7 +174,9 @@ def test_ride_with_hr_keeps_power():
 
 def test_parse_myzone_csv():
     from pathlib import Path
+
     from app import myzone_csv
+
     text = (Path(__file__).parent / "data" / "myzone_activity_sample.csv").read_text()
     a, b = myzone_csv.parse(text)
     assert a.activity == "Wattbike session, with comma"
@@ -174,8 +189,11 @@ def test_parse_myzone_csv():
 
 def test_parse_myzone_csv_summer_time():
     from app import myzone_csv
-    text = ("Start,End,,,MEPs,Duration\r\n7:00 AM,7:01 AM,Run,1,1,1,0,0,0,0,0,2026-07-01\r\n\r\n"
-            "Time,hr\r\n2026-07-01 07:00,100\r\n")
+
+    text = (
+        "Start,End,,,MEPs,Duration\r\n7:00 AM,7:01 AM,Run,1,1,1,0,0,0,0,0,2026-07-01\r\n\r\n"
+        "Time,hr\r\n2026-07-01 07:00,100\r\n"
+    )
     [s] = myzone_csv.parse(text)
     assert s.start.isoformat() == "2026-07-01T07:00:00+01:00"
 
@@ -191,6 +209,7 @@ class FakeResp:
 
     def json(self):
         import json
+
         return json.loads(self._text)
 
 
@@ -211,21 +230,28 @@ class FakeRequest:
 
 def test_fetch_sessions_uses_csv_and_types():
     from pathlib import Path
+
     from app import myzone
+
     req = FakeRequest((Path(__file__).parent / "data" / "myzone_activity_sample.csv").read_text())
     ctx = type("Ctx", (), {"request": req})()
     a, b = myzone.fetch_sessions(ctx, date(2026, 12, 11), date(2026, 12, 11))
     assert b.activity_type == "HIIT" and a.activity_type is None
-    assert ("https://moves.myzone.org/sessioncsv/movesbyrangecsv.php",
-            {"start": "2026-12-11", "end": "2026-12-11"}) in req.calls
+    assert (
+        "https://moves.myzone.org/sessioncsv/movesbyrangecsv.php",
+        {"start": "2026-12-11", "end": "2026-12-11"},
+    ) in req.calls
 
 
 def test_csv_name_with_unquoted_comma_and_24h_time():
     from app import myzone_csv
-    text = ("Start,End,,,MEPs,Duration,Time in Zone,Average Effort,Average Heart Rate,Calories,"
-            "Peak Heart Rate,Date,Z0,Z1,Z2,Z3,Z4,Z5,M0,M1,M2,M3,M4,M5,Class,\r\n"
-            "5:57 PM,7:40 PM,Cyclone, then Blaze,1000001,159,103,90,70%,130,900,170,2026-12-10,"
-            "1,2,3,4,5,6,0,0,0,0,0,0,0\r\n\r\nTime,hr\r\n2026-12-10 17:57,100\r\n2026-12-10 17:58,101\r\n")
+
+    text = (
+        "Start,End,,,MEPs,Duration,Time in Zone,Average Effort,Average Heart Rate,Calories,"
+        "Peak Heart Rate,Date,Z0,Z1,Z2,Z3,Z4,Z5,M0,M1,M2,M3,M4,M5,Class,\r\n"
+        "5:57 PM,7:40 PM,Cyclone, then Blaze,1000001,159,103,90,70%,130,900,170,2026-12-10,"
+        "1,2,3,4,5,6,0,0,0,0,0,0,0\r\n\r\nTime,hr\r\n2026-12-10 17:57,100\r\n2026-12-10 17:58,101\r\n"
+    )
     [s] = myzone_csv.parse(text)
     assert s.activity == "Cyclone, then Blaze"
     assert s.start.hour == 17 and s.start.minute == 57 and s.duration_s == 103 * 60
@@ -238,8 +264,7 @@ def test_belt_left_on_covers_two_activities():
     hevy = act("i11", T0 + timedelta(minutes=60), 45, source="MANUAL", has_hr=False, has_streams=False)
     coros = act("i12", T0 + timedelta(minutes=50), 8, source="COROS", has_hr=True)
     out = merge.plan([long], [], [stages_ride, hevy, coros])
-    assert [(a.kind, a.activity.id) for a in out] == [
-        ("add_hr", "i10"), ("skip", "i12"), ("add_hr_manual", "i11")]
+    assert [(a.kind, a.activity.id) for a in out] == [("add_hr", "i10"), ("skip", "i12"), ("add_hr_manual", "i11")]
     manual = out[2].session  # clipped to the Hevy entry's window
     assert manual.start == hevy.start and manual.hr[0] == (0, 120 + 60)
     assert len({sync._key(a) for a in out}) == 3
@@ -260,16 +285,26 @@ def test_sport_from_name_before_type():
 
 def _tt():
     from app.timetable import Timetable
-    day = {"2026-12-10": [
-        {"start": "18:00", "minutes": 45, "name": "CYCLONE", "instructors": ["Sam Smith"], "type": "Cycling"},
-        {"start": "18:00", "minutes": 45, "name": "CYCLONE On Screen - Virtual", "instructors": ["Virtual"], "type": "Virtual Cycling"},
-        {"start": "18:50", "minutes": 45, "name": "Blaze", "instructors": ["Demi Osborne"], "type": "HIIT"},
-        {"start": "20:00", "minutes": 60, "name": "Yoga", "instructors": ["Jo Bloggs"], "type": "Holistic"}]}
+
+    day = {
+        "2026-12-10": [
+            {"start": "18:00", "minutes": 45, "name": "CYCLONE", "instructors": ["Sam Smith"], "type": "Cycling"},
+            {
+                "start": "18:00",
+                "minutes": 45,
+                "name": "CYCLONE On Screen - Virtual",
+                "instructors": ["Virtual"],
+                "type": "Virtual Cycling",
+            },
+            {"start": "18:50", "minutes": 45, "name": "Blaze", "instructors": ["Demi Osborne"], "type": "HIIT"},
+            {"start": "20:00", "minutes": 60, "name": "Yoga", "instructors": ["Jo Bloggs"], "type": "Holistic"},
+        ]
+    }
     return Timetable(day, tz="UTC")
 
 
 def test_timetable_splits_belt_left_on_myzone_only_session():
-    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=UTC)
     s = sess(start=t0, mins=100, label="Cyclone and Blaze")  # 17:58-19:38
     out = merge.plan([s], [], [], _tt())
     assert [a.kind for a in out] == ["upload_hr_only", "upload_hr_only"]
@@ -282,7 +317,7 @@ def test_timetable_splits_belt_left_on_myzone_only_session():
 
 
 def test_timetable_keeps_single_class_with_title():
-    t0 = datetime(2026, 12, 10, 18, 48, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 10, 18, 48, tzinfo=UTC)
     [a] = merge.plan([sess(start=t0, mins=50, label="Blaze (Demi)")], [], [], _tt())
     assert a.kind == "upload_hr_only" and a.session.activity == "Blaze (Demi)"
     assert a.session.activity_type == "HIIT"
@@ -290,6 +325,7 @@ def test_timetable_keeps_single_class_with_title():
 
 def test_timetable_past_day_uses_same_weekday_estimate():
     from app.timetable import Timetable
+
     t = Timetable({"2026-12-10": _tt().cache["2026-12-10"]}, tz="UTC")
     [c, *_] = t.classes_on(date(2026, 12, 3))  # a Thursday a week earlier
     assert c.estimated and c.start.day == 3 and c.start.hour == 18
@@ -299,17 +335,35 @@ def test_timetable_fetch_and_cache(tmp_path):
     from app.timetable import Timetable
 
     class R:
-        def __init__(self, body): self.body = body
-        def json(self): return self.body
-        def raise_for_status(self): pass
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            return self.body
+
+        def raise_for_status(self):
+            pass
 
     class Http:
         def get(self, url, headers=None, timeout=None):
             if url.endswith("class-types"):
                 return R({"classTypes": [{"classTypeId": 51, "classTypeName": "HIIT"}]})
-            return R({"sessionsDetails": [{"date": "2026-12-12", "startTime": "08:30", "duration": 45,
-                                           "name": "Blaze", "instructorNames": ["Demi Osborne"],
-                                           "classTypeId": 51, "status": "active"}]})
+            return R(
+                {
+                    "sessionsDetails": [
+                        {
+                            "date": "2026-12-12",
+                            "startTime": "08:30",
+                            "duration": 45,
+                            "name": "Blaze",
+                            "instructorNames": ["Demi Osborne"],
+                            "classTypeId": 51,
+                            "status": "active",
+                        }
+                    ]
+                }
+            )
+
     p = tmp_path / "tt.json"
     t = Timetable.load(p, http=Http())
     [c] = t.classes_on(date(2026, 12, 12))
@@ -317,25 +371,28 @@ def test_timetable_fetch_and_cache(tmp_path):
 
 
 def test_no_split_when_title_names_one_thing():
-    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=UTC)
     out = merge.plan([sess(start=t0, mins=100, label="Wattbike sweet spot")], [], [], _tt())
     assert len(out) == 1 and out[0].session.activity == "Wattbike sweet spot"
 
 
 def test_generic_title_split_by_timetable_alone():
-    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=UTC)
     out = merge.plan([sess(start=t0, mins=100, label="Evening Move")], [], [], _tt())
     assert [a.session.activity for a in out] == ["CYCLONE (Sam)", "Blaze (Demi)"]
 
 
 def test_belt_left_on_remainder_after_stages_ride_becomes_own_workout():
-    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=UTC)
     s = sess(start=t0, mins=100, label="Hyroxness + GymUno, Cyclone (Kelly), Blaze (Demi)")
-    ride = Activity("i20", datetime(2026, 12, 10, 18, 0, tzinfo=timezone.utc), 45 * 60, "Ride",
-                    "UPLOAD", None, False, True, "Cyclone")
+    ride = Activity(
+        "i20", datetime(2026, 12, 10, 18, 0, tzinfo=UTC), 45 * 60, "Ride", "UPLOAD", None, False, True, "Cyclone"
+    )
     out = merge.plan([s], [], [ride], _tt())
     assert [(a.kind, a.activity.id if a.activity else None) for a in out] == [
-        ("add_hr", "i20"), ("upload_hr_only", None)]
+        ("add_hr", "i20"),
+        ("upload_hr_only", None),
+    ]
     rest = out[1].session
     assert rest.activity == "Blaze (Demi)" and rest.activity_type == "HIIT"
     assert rest.start.hour == 18 and rest.start.minute == 45 and rest.end == s.end
@@ -351,8 +408,9 @@ def test_short_gaps_between_activities_are_ignored():
 
 def test_estimated_timetable_needs_title_to_name_class():
     from app.timetable import Timetable
+
     t = Timetable({"2026-12-10": _tt().cache["2026-12-10"]}, tz="UTC")
-    t0 = datetime(2026, 12, 3, 18, 50, tzinfo=timezone.utc)  # a week earlier: estimated
+    t0 = datetime(2026, 12, 3, 18, 50, tzinfo=UTC)  # a week earlier: estimated
     [a] = merge.plan([sess(start=t0, mins=45, label="PT - Tom")], [], [], t)
     assert a.session.activity == "PT - Tom" and not a.session.activity_type
     assert "timetable" not in a.reason
@@ -368,8 +426,7 @@ def test_hr_only_upload_sets_name_and_type():
     a = merge.Action("upload_hr_only", "", s)
     assert 'name "Blaze (Demi)", type HighIntensityIntervalTraining' in a.describe()
     sync.apply(icu, None, a)
-    assert icu.calls[-1] == ("update", "i99", {"name": "Blaze (Demi)",
-                                                "type": "HighIntensityIntervalTraining"})
+    assert icu.calls[-1] == ("update", "i99", {"name": "Blaze (Demi)", "type": "HighIntensityIntervalTraining"})
 
 
 def test_existing_activity_name_type_shown_unchanged():
@@ -386,14 +443,25 @@ def test_dry_run_never_writes_state(tmp_path, monkeypatch):
     from app import myzone
     from app.config import Config
     from app.state import State
+
     monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess(start=T0 - timedelta(days=1))])
     coros = act("i1", T0 - timedelta(days=1), 45)  # has HR -> skip
 
     class Icu(FakeIcu):
-        def activities(self, a, b): return [coros]
-    cfg = Config(myzone_email="x", myzone_password="y", intervals_athlete_id="i", intervals_api_key="k",
-                 dry_run=True, club_id=0, data_dir=str(tmp_path), share_dir=str(tmp_path),
-                 state_file=str(tmp_path / "state.json"))
+        def activities(self, a, b):
+            return [coros]
+
+    cfg = Config(
+        myzone_email="x",
+        myzone_password="y",
+        intervals_athlete_id="i",
+        intervals_api_key="k",
+        dry_run=True,
+        club_id=0,
+        data_dir=str(tmp_path),
+        share_dir=str(tmp_path),
+        state_file=str(tmp_path / "state.json"),
+    )
     st = State(cfg.state_file)
     out = sync.run_once(cfg, Icu(), None, st, today=T0.date())
     assert kinds(out) == ["skip"] and not (tmp_path / "state.json").exists() and not st.data["done"]
@@ -401,10 +469,13 @@ def test_dry_run_never_writes_state(tmp_path, monkeypatch):
 
 def test_old_dry_run_skips_cleared_from_state(tmp_path):
     import json
+
     from app.state import State
+
     p = tmp_path / "state.json"
-    p.write_text(json.dumps({"done": {"myzone:a:i1": {"result": "skipped"},
-                                      "myzone:b:new": {"result": "uploaded i5"}}}))
+    p.write_text(
+        json.dumps({"done": {"myzone:a:i1": {"result": "skipped"}, "myzone:b:new": {"result": "uploaded i5"}}})
+    )
     st = State(str(p))
     assert list(st.data["done"]) == ["myzone:b:new"]
     assert json.loads(p.read_text())["schema"] == 2
@@ -420,27 +491,42 @@ def test_cyclone_is_indoor_ride():
 
 def _cfg(tmp_path, **kw):
     from app.config import Config
-    base = dict(myzone_email="x", myzone_password="y", intervals_athlete_id="i", intervals_api_key="k",
-                dry_run=False, club_id=0, data_dir=str(tmp_path), share_dir=str(tmp_path),
-                state_file=str(tmp_path / "state.json"), backfill_from="2026-01-01")
+
+    base = {
+        "myzone_email": "x",
+        "myzone_password": "y",
+        "intervals_athlete_id": "i",
+        "intervals_api_key": "k",
+        "dry_run": False,
+        "club_id": 0,
+        "data_dir": str(tmp_path),
+        "share_dir": str(tmp_path),
+        "state_file": str(tmp_path / "state.json"),
+        "backfill_from": "2026-01-01",
+    }
     base.update(kw)
     return Config(**base)
 
 
 class WindowIcu(FakeIcu):
     def __init__(self, acts=()):
-        super().__init__(); self.acts = list(acts); self.windows = []
+        super().__init__()
+        self.acts = list(acts)
+        self.windows = []
 
     def activities(self, a, b):
-        self.windows.append(a); return self.acts
+        self.windows.append(a)
+        return self.acts
 
 
 def test_backfill_once_then_recent_window(tmp_path, monkeypatch):
     from app import myzone
     from app.state import State
+
     asked = []
-    monkeypatch.setattr(myzone, "fetch_sessions",
-                        lambda ctx, a, b, *x, **k: asked.append((a, b)) or [sess(f"m{a}", label="Blaze")])
+    monkeypatch.setattr(
+        myzone, "fetch_sessions", lambda ctx, a, b, *x, **k: asked.append((a, b)) or [sess(f"m{a}", label="Blaze")]
+    )
     cfg, st = _cfg(tmp_path), State(str(tmp_path / "state.json"))
     today = date(2026, 12, 12)
     sync.run_once(cfg, WindowIcu(), None, st, today=today)
@@ -454,6 +540,7 @@ def test_backfill_once_then_recent_window(tmp_path, monkeypatch):
 def test_dry_run_backfills_every_time(tmp_path, monkeypatch):
     from app import myzone
     from app.state import State
+
     asked = []
     monkeypatch.setattr(myzone, "fetch_sessions", lambda ctx, a, b, *x, **k: asked.append(a) or [])
     cfg = _cfg(tmp_path, dry_run=True)
@@ -464,19 +551,20 @@ def test_dry_run_backfills_every_time(tmp_path, monkeypatch):
 def test_unnamed_session_waits_for_a_name(tmp_path, monkeypatch):
     from app import myzone
     from app.state import State
+
     now = T0 + timedelta(hours=10)
     monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess(label="Move"), sess("m2", label="Blaze")])
     cfg = _cfg(tmp_path, dry_run=True)
     out = sync.run_once(cfg, WindowIcu(), None, State(cfg.state_file), today=T0.date(), now=now)
     assert [a.session.activity for a in out] == ["Blaze"]
-    out = sync.run_once(cfg, WindowIcu(), None, State(cfg.state_file), today=T0.date(),
-                        now=T0 + timedelta(hours=50))
+    out = sync.run_once(cfg, WindowIcu(), None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=50))
     assert sorted(a.session.activity for a in out) == ["Blaze", "Move"]
 
 
 def test_rename_in_myzone_updates_created_workout(tmp_path, monkeypatch):
     from app import myzone
     from app.state import State
+
     title = ["Blaze"]
     monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess(label=title[0])])
     cfg, icu = _cfg(tmp_path), WindowIcu()
@@ -504,6 +592,7 @@ def test_agreed_class_types():
 
 def test_quiet_hours():
     from app.main import quiet_wait
+
     d = lambda h, m: datetime(2026, 12, 13, h, m)
     assert quiet_wait("00:00-05:50", d(3, 0)) == timedelta(hours=2, minutes=50)
     assert quiet_wait("00:00-05:50", d(5, 50)) is None and quiet_wait("00:00-05:50", d(23, 59)) is None
@@ -513,7 +602,7 @@ def test_quiet_hours():
 
 def test_minute_hr_placed_mid_minute_and_interpolated():
     mz = [(0, 100), (60, 110), (120, 130)]  # HH:MM values = average of the minute starting then
-    assert fitwriter.hr_at(mz, 0) == 100 and fitwriter.hr_at(mz, 30) == 100   # first half held
+    assert fitwriter.hr_at(mz, 0) == 100 and fitwriter.hr_at(mz, 30) == 100  # first half held
     assert fitwriter.hr_at(mz, 60) == 105 and fitwriter.hr_at(mz, 90) == 110  # straight line
     assert fitwriter.hr_at(mz, 150) == 130 and fitwriter.hr_at(mz, 180) == 130
     assert fitwriter.hr_at(mz, 181) is None and fitwriter.hr_at(mz, -1) is None
@@ -527,8 +616,11 @@ def test_missing_minutes_are_not_bridged():
 
 def test_ride_with_hr_keeps_every_original_message():
     def load(b):
-        return [(f.name, {x.name: x.value for x in f.fields if x.value is not None and x.name != "heart_rate"})
-                for f in _records(b)]
+        return [
+            (f.name, {x.name: x.value for x in f.fields if x.value is not None and x.name != "heart_rate"})
+            for f in _records(b)
+        ]
+
     s = HrSession("m", T0, 180, "Cyclone", [(0, 100), (60, 110), (120, 120)])
     out = fitwriter.ride_with_hr(STAGES_FIT, s)
     assert load(out) == load(STAGES_FIT)
@@ -538,10 +630,17 @@ def test_ride_with_hr_keeps_every_original_message():
 
 
 def test_activity_with_only_local_start_time_is_aware():
-    a = parse_activity({"id": "i5", "start_date_local": "2026-07-01T07:00:00", "elapsed_time": 600,
-                        "source": "MANUAL", "type": "WeightTraining"})
+    a = parse_activity(
+        {
+            "id": "i5",
+            "start_date_local": "2026-07-01T07:00:00",
+            "elapsed_time": 600,
+            "source": "MANUAL",
+            "type": "WeightTraining",
+        }
+    )
     assert a.start.isoformat() == "2026-07-01T07:00:00+01:00"
-    ride = RideFile("s1", datetime(2026, 7, 1, 6, 0, tzinfo=timezone.utc), 600)
+    ride = RideFile("s1", datetime(2026, 7, 1, 6, 0, tzinfo=UTC), 600)
     merge.plan([], [ride], [a])  # no naive/aware TypeError
 
 
@@ -551,35 +650,54 @@ def test_overlap_tolerates_naive_times():
 
 
 class _Resp:
-    def __init__(self, text, ok=True): self._t, self.ok, self.status, self.headers = text, ok, 200, {"content-type": "text/csv"}
-    def text(self): return self._t
+    def __init__(self, text, ok=True):
+        self._t, self.ok, self.status, self.headers = text, ok, 200, {"content-type": "text/csv"}
+
+    def text(self):
+        return self._t
+
     def json(self):
-        import json; return json.loads(self._t)
+        import json
+
+        return json.loads(self._t)
 
 
-CSV_ONE = ("Start,End,,,MEPs,Duration,Time in Zone,Average Effort,Average Heart Rate,Calories,Peak Heart Rate,Date\r\n"
-           "10:39 AM,11:29 AM,Rhythm (Jess),1,171,50,47,80%,140,705,167,2026-12-12\r\n\r\nTime,hr\r\n"
-           "2026-12-12 10:39,103\r\n2026-12-12 10:40,105\r\n")
+CSV_ONE = (
+    "Start,End,,,MEPs,Duration,Time in Zone,Average Effort,Average Heart Rate,Calories,Peak Heart Rate,Date\r\n"
+    "10:39 AM,11:29 AM,Rhythm (Jess),1,171,50,47,80%,140,705,167,2026-12-12\r\n\r\nTime,hr\r\n"
+    "2026-12-12 10:39,103\r\n2026-12-12 10:40,105\r\n"
+)
 
 
 def test_myzone_stale_session_signs_in_again(monkeypatch):
     from app import myzone
+
     logins = []
 
     class Req:
-        def __init__(self): self.fresh = False
+        def __init__(self):
+            self.fresh = False
+
         def get(self, url, params=None, max_redirects=None):
-            if "movecalendar" in url: return _Resp('{"data": []}')
-            if "movesbyrange/" in url: return _Resp('{"data": [{"sStart": "2026-12-12 10:39:00", "activityType": "Indoor Cycling"}]}')
+            if "movecalendar" in url:
+                return _Resp('{"data": []}')
+            if "movesbyrange/" in url:
+                return _Resp('{"data": [{"sStart": "2026-12-12 10:39:00", "activityType": "Indoor Cycling"}]}')
             return _Resp(CSV_ONE if self.fresh else "")
 
     class Ctx:
-        def __init__(self): self.request = Req()
-        def clear_cookies(self): pass
+        def __init__(self):
+            self.request = Req()
+
+        def clear_cookies(self):
+            pass
 
     ctx = Ctx()
-    monkeypatch.setattr(myzone, "sign_in", lambda c, e, p, force=False: logins.append(force) or
-                        (setattr(c.request, "fresh", True) if force else None))
+    monkeypatch.setattr(
+        myzone,
+        "sign_in",
+        lambda c, e, p, force=False: logins.append(force) or (setattr(c.request, "fresh", True) if force else None),
+    )
     [s] = myzone.fetch_sessions(ctx, date(2026, 12, 1), date(2026, 12, 12))
     assert logins == [False, True] and s.activity == "Rhythm (Jess)" and s.activity_type == "Indoor Cycling"
 
@@ -588,7 +706,9 @@ def test_myzone_signed_in_needs_calendar_list():
     from app import myzone
 
     class Ctx:
-        def __init__(self, body): self.request = type("R", (), {"get": lambda _s, *a, **k: _Resp(body)})()
+        def __init__(self, body):
+            self.request = type("R", (), {"get": lambda _s, *a, **k: _Resp(body)})()
+
     assert myzone._signed_in(Ctx('{"data": [{"date": "2026-12-01"}]}'))
     assert not myzone._signed_in(Ctx('{"data": false}')) and not myzone._signed_in(Ctx("<html>"))
 
@@ -596,6 +716,7 @@ def test_myzone_signed_in_needs_calendar_list():
 def test_backfill_not_marked_done_when_myzone_empty(tmp_path, monkeypatch):
     from app import myzone
     from app.state import State
+
     monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [])
     cfg = _cfg(tmp_path)
     st = State(cfg.state_file)
@@ -606,21 +727,33 @@ def test_backfill_not_marked_done_when_myzone_empty(tmp_path, monkeypatch):
 def _ctx(csv_text, moves_text):
     class Req:
         def get(self, url, params=None, max_redirects=None):
-            if "movecalendar" in url: return _Resp('{"data": []}')
-            if "movesbyrange/" in url: return _Resp(moves_text)
+            if "movecalendar" in url:
+                return _Resp('{"data": []}')
+            if "movesbyrange/" in url:
+                return _Resp(moves_text)
             return _Resp(csv_text)
 
     class Ctx:
         request = Req()
-        def clear_cookies(self): pass
+
+        def clear_cookies(self):
+            pass
+
     return Ctx()
 
 
 def test_no_myzone_sessions_is_fine(monkeypatch):
     from app import myzone, myzone_csv
+
     monkeypatch.setattr(myzone, "sign_in", lambda *a, **k: None)
-    for csv_text, moves in [("", '{"data": []}'), ("", '{"data": false}'), ("", "{}"), ("", "not json"),
-                            ("Start,End,,,MEPs\r\n", '{"data": []}'), ("No moves found", '{"data": []}')]:
+    for csv_text, moves in [
+        ("", '{"data": []}'),
+        ("", '{"data": false}'),
+        ("", "{}"),
+        ("", "not json"),
+        ("Start,End,,,MEPs\r\n", '{"data": []}'),
+        ("No moves found", '{"data": []}'),
+    ]:
         assert myzone.fetch_sessions(_ctx(csv_text, moves), date(2026, 12, 1), date(2026, 12, 3)) == []
     assert myzone_csv.parse("") == [] and myzone_csv.parse("\r\n\r\n") == []
 
@@ -628,6 +761,7 @@ def test_no_myzone_sessions_is_fine(monkeypatch):
 def test_quiet_days_run_without_crash(tmp_path, monkeypatch):
     from app import myzone
     from app.state import State
+
     monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [])
     cfg = _cfg(tmp_path)
     st = State(cfg.state_file)
@@ -642,7 +776,8 @@ def test_one_bad_month_does_not_lose_the_rest(tmp_path, monkeypatch):
     def fetch(ctx, a, b, *x, **k):
         if a.month == 3:
             raise RuntimeError("boom")
-        return [sess(f"m{a}", start=datetime(a.year, a.month, a.day, 18, tzinfo=timezone.utc))]
+        return [sess(f"m{a}", start=datetime(a.year, a.month, a.day, 18, tzinfo=UTC))]
+
     monkeypatch.setattr(myzone, "fetch_sessions", fetch)
     out = sync._myzone_sessions(_cfg(tmp_path), None, date(2026, 1, 1), date(2026, 12, 12))
     assert len(out) == 11

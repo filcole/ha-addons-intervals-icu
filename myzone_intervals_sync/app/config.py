@@ -1,4 +1,5 @@
 """Load options: /data/options.json under Home Assistant, environment variables elsewhere."""
+
 from __future__ import annotations
 
 import json
@@ -32,11 +33,12 @@ class Config:
     share_dir: str = "/share/myzone_sync"
 
     @classmethod
-    def load(cls, path: Path = OPTIONS_PATH) -> "Config":
+    def load(cls, path: Path = OPTIONS_PATH) -> Config:
         data: dict = json.loads(path.read_text()) if path.exists() else {}
         for f in fields(cls):
             env = os.environ.get(f.name.upper())
             if env is not None and f.name not in data:
-                data[f.name] = env.lower() in ("1", "true", "yes") if f.type == "bool" else (
-                    int(env) if f.type == "int" else env)
+                data[f.name] = (
+                    env.lower() in ("1", "true", "yes") if f.type == "bool" else (int(env) if f.type == "int" else env)
+                )
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})

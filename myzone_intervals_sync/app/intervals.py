@@ -1,9 +1,10 @@
 """intervals.icu API client (basic auth with the athlete's API key)."""
+
 from __future__ import annotations
 
 import gzip
 import logging
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import requests
 
@@ -18,7 +19,8 @@ def _dt(value: str, local_zone: str | None = None) -> datetime:
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if dt.tzinfo is None:
         from zoneinfo import ZoneInfo
-        dt = dt.replace(tzinfo=ZoneInfo(local_zone) if local_zone else timezone.utc)
+
+        dt = dt.replace(tzinfo=ZoneInfo(local_zone) if local_zone else UTC)
     return dt
 
 
@@ -33,11 +35,16 @@ def parse_activity(a: dict) -> Activity | None:
     streams = a.get("stream_types") or []
     duration = a.get("elapsed_time") or a.get("moving_time") or 0
     return Activity(
-        id=str(a["id"]), start=start, duration_s=int(duration), type=a.get("type"),
-        source=source, device=a.get("device_name"),
+        id=str(a["id"]),
+        start=start,
+        duration_s=int(duration),
+        type=a.get("type"),
+        source=source,
+        device=a.get("device_name"),
         has_hr=bool(a.get("average_heartrate") or a.get("icu_average_hr") or "heartrate" in streams),
         has_streams=(source or "").upper() not in ("MANUAL", "STRAVA") and duration > 0,
-        name=a.get("name"), description=a.get("description"),
+        name=a.get("name"),
+        description=a.get("description"),
     )
 
 
@@ -54,13 +61,16 @@ class Intervals:
         return r
 
     def activities(self, oldest: date, newest: date) -> list[Activity]:
-        r = self._check(self.http.get(f"{BASE}/athlete/{self.athlete_id}/activities",
-                                      params={"oldest": oldest.isoformat(), "newest": newest.isoformat()}))
+        r = self._check(
+            self.http.get(
+                f"{BASE}/athlete/{self.athlete_id}/activities",
+                params={"oldest": oldest.isoformat(), "newest": newest.isoformat()},
+            )
+        )
         return [a for a in (parse_activity(x) for x in r.json()) if a]
 
     def streams(self, activity_id: str, types: str = "time") -> dict[str, list]:
-        r = self._check(self.http.get(f"{BASE}/activity/{activity_id}/streams",
-                                      params={"types": types}))
+        r = self._check(self.http.get(f"{BASE}/activity/{activity_id}/streams", params={"types": types}))
         return {s["type"]: s.get("data") or [] for s in r.json()}
 
     def original_file(self, activity_id: str) -> bytes:
@@ -68,11 +78,13 @@ class Intervals:
         data = r.content
         return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
 
-    def upload(self, filename: str, content: bytes, name: str | None = None,
-               external_id: str | None = None) -> dict:
+    def upload(self, filename: str, content: bytes, name: str | None = None, external_id: str | None = None) -> dict:
         params = {k: v for k, v in (("name", name), ("external_id", external_id)) if v}
-        r = self._check(self.http.post(f"{BASE}/athlete/{self.athlete_id}/activities",
-                                       params=params, files={"file": (filename, content)}))
+        r = self._check(
+            self.http.post(
+                f"{BASE}/athlete/{self.athlete_id}/activities", params=params, files={"file": (filename, content)}
+            )
+        )
         return r.json()
 
     def update(self, activity_id: str, **fields) -> dict:
@@ -86,6 +98,5 @@ class Intervals:
     def replace_file(self, activity_id: str, filename: str, content: bytes) -> dict:
         """Upload a new file onto an existing activity (POST /activity/{id}/file).
         The activity keeps its id, name, RPE, gear, comments and edited intervals."""
-        r = self._check(self.http.post(f"{BASE}/activity/{activity_id}/file",
-                                       files={"file": (filename, content)}))
+        r = self._check(self.http.post(f"{BASE}/activity/{activity_id}/file", files={"file": (filename, content)}))
         return r.json() if r.content else {}

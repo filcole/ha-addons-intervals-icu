@@ -5,6 +5,7 @@
 Keeps method, URL, status, content type, query/form field NAMES (values only for fields
 that don't look secret) and a trimmed JSON/CSV body. Drops all headers and cookies.
 """
+
 import base64
 import json
 import re
@@ -15,8 +16,7 @@ INTERESTING = re.compile(r"(json|csv|fit|octet-stream|text/plain)", re.I)
 
 
 def clean_fields(items):
-    return {i["name"]: ("<redacted>" if SECRET.search(i["name"]) else i.get("value", "")[:100])
-            for i in items or []}
+    return {i["name"]: ("<redacted>" if SECRET.search(i["name"]) else i.get("value", "")[:100]) for i in items or []}
 
 
 def trim(obj, depth=0):
@@ -48,7 +48,8 @@ def body_of(content):
 
 
 def main(path):
-    har = json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as f:
+        har = json.load(f)
     out = []
     for e in har["log"]["entries"]:
         req, res = e["request"], e["response"]
@@ -63,8 +64,11 @@ def main(path):
             item["content_disposition"] = disp
         if req.get("postData"):
             pd = req["postData"]
-            item["form"] = clean_fields(pd.get("params")) if pd.get("params") else (
-                "<redacted>" if SECRET.search(pd.get("text", "")) else pd.get("text", "")[:300])
+            item["form"] = (
+                clean_fields(pd.get("params"))
+                if pd.get("params")
+                else ("<redacted>" if SECRET.search(pd.get("text", "")) else pd.get("text", "")[:300])
+            )
         if not is_doc:
             item["body"] = body_of(res.get("content", {}))
         out.append(item)

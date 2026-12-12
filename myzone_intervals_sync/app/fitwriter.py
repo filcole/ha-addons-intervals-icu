@@ -1,8 +1,10 @@
 """Write FIT files: HR-only sessions from Myzone, and Stages rides with Myzone HR added."""
+
 from __future__ import annotations
 
 import io
-from datetime import datetime, timedelta, timezone
+import itertools
+from datetime import UTC, datetime, timedelta
 
 import fitdecode
 from fit_tool.fit_file_builder import FitFileBuilder
@@ -12,8 +14,7 @@ from fit_tool.profile.messages.file_id_message import FileIdMessage
 from fit_tool.profile.messages.lap_message import LapMessage
 from fit_tool.profile.messages.record_message import RecordMessage
 from fit_tool.profile.messages.session_message import SessionMessage
-from fit_tool.profile.profile_type import (Event, EventType, FileType, Manufacturer, Sport,
-                                           SubSport)
+from fit_tool.profile.profile_type import Event, EventType, FileType, Manufacturer, Sport, SubSport
 
 from .model import HrSession
 
@@ -65,7 +66,7 @@ def _ms(dt: datetime) -> int:
 
 
 def _spacing(samples: list[tuple[int, int]]) -> float:
-    gaps = sorted(b[0] - a[0] for a, b in zip(samples, samples[1:]) if b[0] > a[0])
+    gaps = sorted(b[0] - a[0] for a, b in itertools.pairwise(samples) if b[0] > a[0])
     return float(gaps[len(gaps) // 2]) if gaps else 60.0
 
 
@@ -102,30 +103,44 @@ def hr_at(samples: list[tuple[int, int]], offset_s: float, spacing: float | None
     return prev[1]  # second half of the last minute
 
 
-def _wrap(builder: FitFileBuilder, start: datetime, end: datetime, sport: Sport, sub: SubSport,
-          hrs: list[int]) -> None:
+def _wrap(builder: FitFileBuilder, start: datetime, end: datetime, sport: Sport, sub: SubSport, hrs: list[int]) -> None:
     elapsed = (end - start).total_seconds()
     lap = LapMessage()
-    lap.timestamp = _ms(end); lap.start_time = _ms(start)
-    lap.total_elapsed_time = elapsed; lap.total_timer_time = elapsed
+    lap.timestamp = _ms(end)
+    lap.start_time = _ms(start)
+    lap.total_elapsed_time = elapsed
+    lap.total_timer_time = elapsed
     sess = SessionMessage()
-    sess.timestamp = _ms(end); sess.start_time = _ms(start)
-    sess.total_elapsed_time = elapsed; sess.total_timer_time = elapsed
-    sess.sport = sport; sess.sub_sport = sub
+    sess.timestamp = _ms(end)
+    sess.start_time = _ms(start)
+    sess.total_elapsed_time = elapsed
+    sess.total_timer_time = elapsed
+    sess.sport = sport
+    sess.sub_sport = sub
     if hrs:
-        sess.avg_heart_rate = round(sum(hrs) / len(hrs)); sess.max_heart_rate = max(hrs)
-    stop = EventMessage(); stop.event = Event.TIMER; stop.event_type = EventType.STOP_ALL
+        sess.avg_heart_rate = round(sum(hrs) / len(hrs))
+        sess.max_heart_rate = max(hrs)
+    stop = EventMessage()
+    stop.event = Event.TIMER
+    stop.event_type = EventType.STOP_ALL
     stop.timestamp = _ms(end)
-    act = ActivityMessage(); act.timestamp = _ms(end); act.num_sessions = 1
+    act = ActivityMessage()
+    act.timestamp = _ms(end)
+    act.num_sessions = 1
     act.total_timer_time = elapsed
     builder.add_all([stop, lap, sess, act])
 
 
 def _header(builder: FitFileBuilder, start: datetime) -> None:
     fid = FileIdMessage()
-    fid.type = FileType.ACTIVITY; fid.manufacturer = Manufacturer.DEVELOPMENT.value
-    fid.product = 0; fid.time_created = _ms(start); fid.serial_number = 0x4D5A
-    ev = EventMessage(); ev.event = Event.TIMER; ev.event_type = EventType.START
+    fid.type = FileType.ACTIVITY
+    fid.manufacturer = Manufacturer.DEVELOPMENT.value
+    fid.product = 0
+    fid.time_created = _ms(start)
+    fid.serial_number = 0x4D5A
+    ev = EventMessage()
+    ev.event = Event.TIMER
+    ev.event_type = EventType.START
     ev.timestamp = _ms(start)
     builder.add_all([fid, ev])
 
@@ -149,8 +164,11 @@ def hr_only_fit(s: HrSession, label: str | None = None) -> bytes:
         bpm = hr_at(s.hr, t)
         if bpm is None:
             continue
-        r = RecordMessage(); r.timestamp = _ms(s.start + timedelta(seconds=t)); r.heart_rate = bpm
-        b.add(r); hrs.append(bpm)
+        r = RecordMessage()
+        r.timestamp = _ms(s.start + timedelta(seconds=t))
+        r.heart_rate = bpm
+        b.add(r)
+        hrs.append(bpm)
     _wrap(b, s.start, s.end, sport, sub, hrs)
     return b.build().to_bytes()
 
@@ -229,6 +247,7 @@ def ride_with_hr(fit: bytes, s: HrSession | None) -> bytes:
         return _add_hr_in_place(fit, s)
     except Exception as e:
         import logging
+
         logging.getLogger(__name__).warning("FIT round trip failed (%s); rebuilding from records", e)
         return _rebuild_with_hr(fit, s)
 
@@ -236,6 +255,7 @@ def ride_with_hr(fit: bytes, s: HrSession | None) -> bytes:
 def _add_hr_in_place(fit: bytes, s: HrSession | None) -> bytes:
     from fit_tool.data_message import DataMessage
     from fit_tool.fit_file import FitFile
+
     ff = FitFile.from_bytes(fit)
     b = FitFileBuilder(auto_define=True, min_string_size=50)
     step = _spacing(s.hr) if s and s.hr else None
@@ -248,7 +268,8 @@ def _add_hr_in_place(fit: bytes, s: HrSession | None) -> bytes:
         if s is not None and isinstance(m, RecordMessage) and m.timestamp and not m.heart_rate:
             bpm = hr_at(s.hr, (m.timestamp - start_ms) / 1000, step)
             if bpm is not None:
-                m = _with_hr(m, bpm); n += 1
+                m = _with_hr(m, bpm)
+                n += 1
         b.add(m)
     return b.build().to_bytes()
 
@@ -273,13 +294,14 @@ def _rebuild_with_hr(fit: bytes, s: HrSession | None) -> bytes:
     rows = read_records(fit)
     if not rows:
         raise ValueError("Stages FIT has no records")
-    start = rows[0]["timestamp"].astimezone(timezone.utc)
-    end = rows[-1]["timestamp"].astimezone(timezone.utc)
+    start = rows[0]["timestamp"].astimezone(UTC)
+    end = rows[-1]["timestamp"].astimezone(UTC)
     b = FitFileBuilder(auto_define=True, min_string_size=50)
     _header(b, start)
     hrs = []
     for row in rows:
-        r = RecordMessage(); r.timestamp = _ms(row["timestamp"])
+        r = RecordMessage()
+        r.timestamp = _ms(row["timestamp"])
         for f in ("power", "cadence", "speed", "distance"):
             if row[f] is not None:
                 setattr(r, f, row[f])
@@ -287,7 +309,8 @@ def _rebuild_with_hr(fit: bytes, s: HrSession | None) -> bytes:
         if bpm is None and s is not None:
             bpm = hr_at(s.hr, (row["timestamp"] - s.start).total_seconds())
         if bpm is not None:
-            r.heart_rate = bpm; hrs.append(bpm)
+            r.heart_rate = bpm
+            hrs.append(bpm)
         b.add(r)
     _wrap(b, start, end, *read_sport(fit), hrs)
     return b.build().to_bytes()
