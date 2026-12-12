@@ -22,6 +22,7 @@ from .fitwriter import tags_for
 from .model import Activity, HrSession, RideFile
 
 MIN_OVERLAP = 0.5  # share of the shorter of the two that must overlap to count as a match
+CHANGEOVER = timedelta(minutes=20)  # gap between classes treated as moving rooms
 TRIM_MINUTES = 30  # belt-on time beyond a named class before the extra is dropped
 MIN_GAP_MINUTES = 7  # belt-on time outside the matched activities worth a look (a 2K row is ~8 min)
 MIN_GAP_SAMPLES = 5
@@ -364,16 +365,40 @@ def _split_by_parts(s: HrSession, names: list[str], timetable) -> list[Action]:
     bounds: list[datetime | None] = [None] * (len(names) - 1)
     for i in range(1, len(names)):
         c = found[i]
-        if c and s.start + margin <= c.start <= s.end - margin:
-            bounds[i - 1] = c.start
+        if not c:
+            continue
+        start = c.start
+        if i == len(names) - 1 and c.estimated and c.end > s.end + margin:
+            # The last class can't run past the belt coming off; a class guessed from another
+            # week ends when the belt does (30 Jan: Sound Bath at 19:00, not December's 19:25).
+            start = s.end - (c.end - c.start)
+        if s.start + margin <= start <= s.end - margin:
+            bounds[i - 1] = start
     for i, bd in enumerate(bounds):
         if bd is None:
             before = bounds[i - 1] if i else None
             prev: datetime = before if before is not None else s.start + margin
+            if found[i] is not None:
+                prev = max(prev, found[i].start + margin)  # not before the class has begun
             nxt: datetime = next((x for x in bounds[i + 1 :] if x is not None), s.end - margin)
             bounds[i] = _hr_dip(s, prev, nxt) if prev < nxt else prev + (nxt - prev) / 2
-    edges = [s.start, *[bd for bd in bounds if bd is not None], s.end]
+    first = s.start
+    c0 = found[0]
+    end0 = next((x for x in bounds if x is not None), s.end)
+    if c0 is not None and s.start < c0.start <= s.start + CHANGEOVER and c0.start <= end0 - margin:
+        first = c0.start  # the minutes before the first class are the changeover from the last one
+    edges = [first, *[bd for bd in bounds if bd is not None], s.end]
     out = []
+    if first > s.start:
+        lead = clip(s, s.start, first)
+        lead.activity = f"{s.activity} (changeover)"
+        out.append(
+            Action(
+                "skip",
+                f"changeover before {names[0]!r} starts at {first.astimezone(ZoneInfo('Europe/London')):%H:%M}",
+                lead,
+            )
+        )
     for i, name in enumerate(names):
         seg = clip(s, edges[i], edges[i + 1])
         seg.activity = name
@@ -455,6 +480,20 @@ def _next_to(active: tuple[datetime, datetime], covered: list[tuple[datetime, da
     return None  # straight after one is often a short workout of its own (a 2K row)
 
 
+IDLE_MINUTES = 30
+IDLE_BPM = 90
+
+
+def _idle(s: HrSession) -> bool:
+    """A short Myzone session with a default title ("Workout") and HR near resting: the belt
+    was on, but Phil wasn't exercising (30 Jan 19:55: 12 minutes at 56 bpm)."""
+    from . import timetable as tt
+
+    if not s.hr or s.duration_s >= IDLE_MINUTES * 60 or not tt._is_generic(s.activity):
+        return False
+    return sum(b for _, b in s.hr) / len(s.hr) < IDLE_BPM
+
+
 def _recognised(name: str, classes: list) -> bool:
     """Does a title part name a workout (a sport keyword or a class on the timetable), rather
     than being a comment like "Salted Crisps" or a name like "Rick"?"""
@@ -524,6 +563,16 @@ def plan(
         if not acts and not sess_rides:
             if not s.hr:
                 actions.append(Action("skip", "Myzone session has no HR samples", s))
+            elif _idle(s):
+                avg = round(sum(b for _, b in s.hr) / len(s.hr))
+                actions.append(
+                    Action(
+                        "skip",
+                        f"untitled, under {IDLE_MINUTES} min with average HR {avg} (below {IDLE_BPM}): "
+                        "belt on, not a workout",
+                        s,
+                    )
+                )
             else:
                 actions.extend(_myzone_only(s, timetable))
             continue
