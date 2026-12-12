@@ -49,6 +49,7 @@ Discovery mode is only needed if Myzone or Stages Cloud change their websites.
 - `backfill_from`: one-off backfill start date, YYYY-MM-DD (default 2026-01-01). Set it earlier
   to backfill further; leave it empty to use `backfill_days` instead.
 - `backfill_days`: only used when `backfill_from` is empty.
+- `quiet_hours`: local times with no runs, e.g. `00:00-05:50` (the default); empty = always run.
 - `recheck_days`: after the backfill, how far back each run looks (default 3).
 
 Naming in Myzone later: a session still showing Myzone's default title (e.g. "Move") waits up

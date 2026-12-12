@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2
+- `quiet_hours` (default 00:00-05:50, UK time): no runs then; the first run after 05:50 picks
+  up anything that settled overnight. Leave it empty to run around the clock.
+
 ## 0.8.1
 - Class types agreed with Phil: Meditation and Sound Bath -> Other, Aqua -> Swim,
   Gym Floor Thirty -> WeightTraining (Zumba/Dance stay Workout).

@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 import sys
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -67,12 +69,34 @@ def main() -> None:
              cfg.dry_run, cfg.backfill_from or f"{cfg.backfill_days} days ago", cfg.recheck_days,
              cfg.poll_interval_minutes)
     while True:
+        wait = quiet_wait(cfg.quiet_hours, datetime.now(ZoneInfo(cfg.timezone)))
+        if wait:
+            log.info("Quiet hours (%s): next run at %s", cfg.quiet_hours,
+                     (datetime.now(ZoneInfo(cfg.timezone)) + wait).strftime("%H:%M"))
+            time.sleep(wait.total_seconds())
         try:
             with browser.browser(Path(cfg.data_dir) / "browser-state.json") as ctx:
                 run_once(cfg, icu, ctx, State(cfg.state_file))
         except Exception:  # keep the add-on alive across transient failures
             log.exception("Sync run failed")
         time.sleep(cfg.poll_interval_minutes * 60)
+
+
+def quiet_wait(spec: str, now: datetime) -> timedelta | None:
+    """Time left until quiet hours ("00:00-05:50", local time) end, or None outside them.
+    A range like "23:00-06:00" wraps past midnight."""
+    try:
+        a, b = [datetime.strptime(x.strip(), "%H:%M").time() for x in (spec or "").split("-")]
+    except ValueError:
+        return None
+    t = now.time()
+    inside = a <= t < b if a <= b else (t >= a or t < b)
+    if not inside:
+        return None
+    end = now.replace(hour=b.hour, minute=b.minute, second=0, microsecond=0)
+    if end <= now:
+        end += timedelta(days=1)
+    return end - now
 
 
 if __name__ == "__main__":

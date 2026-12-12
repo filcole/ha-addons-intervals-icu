@@ -499,3 +499,12 @@ def test_agreed_class_types():
     assert lab("SPIRIT Breathwork") == "Yoga" and lab("Aqua") == "Swim"
     assert lab("Gym Floor Thirty") == "WeightTraining" and lab("Zumba®") == "Workout"
     assert fitwriter.hr_only_fit(sess(label="Meditation"))  # FIT writes with the meditation sport
+
+
+def test_quiet_hours():
+    from app.main import quiet_wait
+    d = lambda h, m: datetime(2026, 12, 13, h, m)
+    assert quiet_wait("00:00-05:50", d(3, 0)) == timedelta(hours=2, minutes=50)
+    assert quiet_wait("00:00-05:50", d(5, 50)) is None and quiet_wait("00:00-05:50", d(23, 59)) is None
+    assert quiet_wait("23:00-06:00", d(23, 30)) == timedelta(hours=6, minutes=30)
+    assert quiet_wait("", d(3, 0)) is None

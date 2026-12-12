@@ -20,6 +20,8 @@ class Config:
     poll_interval_minutes: int = 60
     backfill_days: int = 30
     backfill_from: str = "2026-01-01"  # one-off backfill start; overrides backfill_days when set
+    quiet_hours: str = "00:00-05:50"  # local time; no runs then (Myzone belt not worn)
+    timezone: str = "Europe/London"
     recheck_days: int = 3  # after the backfill, each run only looks back this far
     dry_run: bool = True
     discovery: bool = False
