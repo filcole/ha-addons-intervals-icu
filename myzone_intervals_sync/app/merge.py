@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from .model import Activity, HrSession, RideFile
 
@@ -69,7 +70,11 @@ class Action:
     def describe(self) -> str:
         item = self.session or self.ride or self.activity
         assert item is not None
-        when = item.start.strftime("%a %d %b %H:%M")
+        uk = ZoneInfo("Europe/London")
+        start = _aware(item.start).astimezone(uk)
+        when = start.strftime("%a %d %b %H:%M")
+        if self.kind == "upload_hr_only" or (self.kind == "upload_ride" and not self.activity):
+            when += f"-{_aware(item.end).astimezone(uk):%H:%M}"  # a new activity: show its span
         what = self.session.activity if self.session else "Stages ride"
         target = f" -> {self.activity.id}" if self.activity else ""
         ch = self.changes()

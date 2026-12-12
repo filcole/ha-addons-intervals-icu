@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.7
+- Dry-run and plan lines show the start and end time (UK time) of every new activity,
+  including split-off parts, e.g. `Thu 10 Dec 18:45-19:38 Blaze (Demi): upload_hr_only ...`.
+
 ## 0.8.6
 - Removed `startup`/`boot` from config.yaml (they were the defaults; flagged by the HA add-on linter).
 - Fix: an intervals.icu start time with no zone and no local zone crashed (`timezone` was not imported).
