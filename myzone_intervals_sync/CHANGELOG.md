@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+- David Lloyd class timetable (club_id option, 53 = Port Solent, 0 = off). Fetched each run and
+  cached in /data, since the API only lists upcoming classes; older days use the same weekday
+  from the nearest known week (logged as estimated). Children's and family sessions are ignored.
+- Myzone-only sessions that span back-to-back classes are split into one activity per class
+  when the Myzone title names two or more of them (e.g. "Cyclone and Blaze") or is a generic
+  default. Otherwise the session stays whole under your title.
+
 ## 0.5.0
 - Fix: Myzone CSV rows where the move name contains a comma no longer break parsing.
 - One Myzone session that spans several activities (belt left on between classes) now adds

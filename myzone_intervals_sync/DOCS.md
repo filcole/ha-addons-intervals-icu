@@ -19,6 +19,11 @@ gear and comments.
 If you keep the Myzone belt on across back-to-back classes, the one long Myzone session is
 split: each activity it covers gets just its own minutes of heart rate.
 
+If only Myzone has a long session that covers back-to-back classes, the add-on checks the
+David Lloyd timetable (`club_id`, 53 = Port Solent) and uploads one activity per class, split
+at the class start times. It only splits when your Myzone title names two or more of the
+classes, or is a generic default; your own title is always preferred for naming.
+
 ## First run: dry run
 
 1. Fill in the Myzone, Stages Cloud and intervals.icu details. Leave `dry_run` on and
@@ -36,6 +41,7 @@ Discovery mode is only needed if Myzone or Stages Cloud change their websites.
 - `intervals_athlete_id`, `intervals_api_key`: intervals.icu > Settings > Developer Settings.
 - `poll_interval_minutes`: how often to sync (default 60).
 - `backfill_days`: how far back each run looks (default 30).
+- `club_id`: David Lloyd club for the class timetable (53 = Port Solent, 0 = off).
 - `dry_run`: on by default. The log lists what it WOULD do; nothing is changed.
 - `discovery`: see above.
 

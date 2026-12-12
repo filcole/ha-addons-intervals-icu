@@ -23,7 +23,7 @@ SETTLE = timedelta(hours=3)
 def _key(a: Action) -> str:
     target = a.activity.id if a.activity else (f"stages-{a.ride.source_id}" if a.ride else "new")
     if a.session:
-        return f"myzone:{a.session.source_id.split('@')[0]}:{target}"
+        return f"myzone:{a.session.source_id}:{target}"
     return f"stages:{a.ride.source_id}"
 
 
@@ -94,7 +94,11 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
     log.info("Found %d Myzone sessions, %d Stages rides, %d intervals.icu activities since %s",
              len(sessions), len(rides), len(activities), oldest)
 
-    actions = [a for a in merge.plan(sessions, rides, activities) if not state.is_done(_key(a))]
+    tt = None
+    if cfg.club_id:
+        from .timetable import Timetable
+        tt = Timetable.load(Path(cfg.data_dir) / "timetable.json", cfg.club_id)
+    actions = [a for a in merge.plan(sessions, rides, activities, tt) if not state.is_done(_key(a))]
     for a in actions:
         if a.kind == "skip":
             log.info("SKIP  %s", a.describe())

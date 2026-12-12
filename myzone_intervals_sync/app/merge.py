@@ -77,7 +77,35 @@ def _for_activity(s: HrSession, act: Activity, ride: RideFile | None) -> Action:
     return Action("skip", f"{act.source or 'existing'} activity has no data streams to add HR to", s, act)
 
 
-def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity]) -> list[Action]:
+def _myzone_only(s: HrSession, timetable) -> list[Action]:
+    """Upload a session only Myzone has; split it per class when the timetable shows the belt
+    stayed on across back-to-back classes. The Myzone title wins for naming when it fits."""
+    if timetable is None:
+        return [Action("upload_hr_only", "only Myzone has this session", s)]
+    from . import timetable as tt
+    segs = tt.split(s.start, s.end, s.activity, timetable.classes_on(s.start.date()))
+    if len(segs) == 1:
+        c = segs[0][2]
+        if c and tt.title_score(s.activity, c) <= 0 and not s.activity.strip():
+            s.activity = c.label
+        if c and not s.activity_type:
+            s.activity_type = c.class_type or c.name
+        note = f"; timetable: {c.label}{' (estimated)' if c and c.estimated else ''}" if c else ""
+        return [Action("upload_hr_only", "only Myzone has this session" + note, s)]
+    out = []
+    for start, end, c in segs:
+        part = clip(s, start, end)
+        part.source_id = f"{s.source_id}@{start:%H%M}"
+        named = tt.title_score(s.activity, c) > 0 and len([1 for _, _, o in segs if tt.title_score(s.activity, o) > 0]) == 1
+        part.activity = s.activity if named else c.label
+        part.activity_type = c.class_type or c.name
+        est = " (estimated timetable)" if c.estimated else ""
+        out.append(Action("upload_hr_only", f"only Myzone has this; split by timetable into {len(segs)} classes{est}", part))
+    return out
+
+
+def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity],
+         timetable=None) -> list[Action]:
     actions: list[Action] = []
     used_rides: set[str] = set()
 
@@ -89,7 +117,7 @@ def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Acti
             if not s.hr:
                 actions.append(Action("skip", "Myzone session has no HR samples", s))
             else:
-                actions.append(Action("upload_hr_only", "only Myzone has this session", s))
+                actions.extend(_myzone_only(s, timetable))
             continue
         for act in sorted(acts, key=lambda a: a.start):
             ride = best_match(act.start, act.end, [r for r in sess_rides if r.source_id not in used_rides])

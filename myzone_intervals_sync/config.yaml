@@ -1,5 +1,5 @@
 name: Myzone to intervals.icu sync
-version: "0.5.0"
+version: "0.6.0"
 slug: myzone_intervals_sync
 description: Sync Myzone sessions and heart rate into intervals.icu
 url: https://github.com/filcole/ha-addons-intervals-icu
@@ -21,6 +21,7 @@ options:
   backfill_days: 30
   dry_run: true
   discovery: false
+  club_id: 53
   log_level: info
 schema:
   myzone_email: str
@@ -33,4 +34,5 @@ schema:
   backfill_days: "int(0,365)"
   dry_run: bool
   discovery: bool
+  club_id: "int(0,)"
   log_level: list(debug|info|warning|error)

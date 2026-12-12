@@ -250,3 +250,73 @@ def test_sport_from_name_before_type():
     s = sess(label="Reformer Refine (Beth)")
     s.activity_type = "Other"
     assert fitwriter.sport_for_session(s)[1].name == "PILATES"
+
+
+def _tt():
+    from app.timetable import Timetable
+    day = {"2026-12-10": [
+        {"start": "18:00", "minutes": 45, "name": "CYCLONE", "instructors": ["Sam Smith"], "type": "Cycling"},
+        {"start": "18:00", "minutes": 45, "name": "CYCLONE On Screen - Virtual", "instructors": ["Virtual"], "type": "Virtual Cycling"},
+        {"start": "18:50", "minutes": 45, "name": "Blaze", "instructors": ["Demi Osborne"], "type": "HIIT"},
+        {"start": "20:00", "minutes": 60, "name": "Yoga", "instructors": ["Jo Bloggs"], "type": "Holistic"}]}
+    return Timetable(day, tz="UTC")
+
+
+def test_timetable_splits_belt_left_on_myzone_only_session():
+    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
+    s = sess(start=t0, mins=100, label="Cyclone and Blaze")  # 17:58-19:38
+    out = merge.plan([s], [], [], _tt())
+    assert [a.kind for a in out] == ["upload_hr_only", "upload_hr_only"]
+    a, b = out
+    assert a.session.activity == "CYCLONE (Sam)" and a.session.start == t0
+    assert b.session.activity == "Blaze (Demi)" and b.session.start.hour == 18 and b.session.start.minute == 50
+    assert b.session.end == s.end and b.session.hr[0][0] == 0
+    assert fitwriter.sport_for_session(b.session)[1].name == "HIIT"
+    assert len({sync._key(x) for x in out}) == 2
+
+
+def test_timetable_keeps_single_class_with_title():
+    t0 = datetime(2026, 12, 10, 18, 48, tzinfo=timezone.utc)
+    [a] = merge.plan([sess(start=t0, mins=50, label="Blaze (Demi)")], [], [], _tt())
+    assert a.kind == "upload_hr_only" and a.session.activity == "Blaze (Demi)"
+    assert a.session.activity_type == "HIIT"
+
+
+def test_timetable_past_day_uses_same_weekday_estimate():
+    from app.timetable import Timetable
+    t = Timetable({"2026-12-10": _tt().cache["2026-12-10"]}, tz="UTC")
+    [c, *_] = t.classes_on(date(2026, 12, 3))  # a Thursday a week earlier
+    assert c.estimated and c.start.day == 3 and c.start.hour == 18
+
+
+def test_timetable_fetch_and_cache(tmp_path):
+    from app.timetable import Timetable
+
+    class R:
+        def __init__(self, body): self.body = body
+        def json(self): return self.body
+        def raise_for_status(self): pass
+
+    class Http:
+        def get(self, url, headers=None, timeout=None):
+            if url.endswith("class-types"):
+                return R({"classTypes": [{"classTypeId": 51, "classTypeName": "HIIT"}]})
+            return R({"sessionsDetails": [{"date": "2026-12-12", "startTime": "08:30", "duration": 45,
+                                           "name": "Blaze", "instructorNames": ["Demi Osborne"],
+                                           "classTypeId": 51, "status": "active"}]})
+    p = tmp_path / "tt.json"
+    t = Timetable.load(p, http=Http())
+    [c] = t.classes_on(date(2026, 12, 12))
+    assert c.label == "Blaze (Demi)" and c.class_type == "HIIT" and p.exists()
+
+
+def test_no_split_when_title_names_one_thing():
+    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
+    out = merge.plan([sess(start=t0, mins=100, label="Wattbike sweet spot")], [], [], _tt())
+    assert len(out) == 1 and out[0].session.activity == "Wattbike sweet spot"
+
+
+def test_generic_title_split_by_timetable_alone():
+    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
+    out = merge.plan([sess(start=t0, mins=100, label="Evening Move")], [], [], _tt())
+    assert [a.session.activity for a in out] == ["CYCLONE (Sam)", "Blaze (Demi)"]

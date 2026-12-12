@@ -21,6 +21,7 @@ class Config:
     backfill_days: int = 30
     dry_run: bool = True
     discovery: bool = False
+    club_id: int = 53  # David Lloyd club for the class timetable (53 = Port Solent; 0 = off)
     log_level: str = "info"
     data_dir: str = "/data"
     state_file: str = "/data/state.json"
