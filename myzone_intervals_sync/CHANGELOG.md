@@ -6,6 +6,13 @@
   The 80%-of-median rule is only a fallback if zones can't be read.
 - Leftover time is considered from 7 minutes (was 15), so a short piece like a 2K row (~8 min)
   is kept.
+- Leftover time takes the unmatched title parts in the order they're written, one workout per
+  part, and only the parts written between the activities either side of it. E.g. "Hyroxness
+  (Gary), BodyPump (Yuliya), Wattbike ..." with the Wattbike ride in intervals.icu gives a
+  Hyroxness workout then a BodyPump one (was: BodyPump twice). Changeovers come from a timetable
+  class the part names, else from the lowest dip in HR.
+- One title part (e.g. "BodyPump (Yuliya)") is never split across two timetable classes.
+- Hyrox counts as HIIT.
 
 ## 0.8.8
 - Belt-on time outside the matched activities is only made into a new workout when it is one.

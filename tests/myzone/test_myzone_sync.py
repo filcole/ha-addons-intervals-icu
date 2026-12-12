@@ -882,3 +882,81 @@ def test_z2_floor_from_sport_settings():
     icu = Intervals("i1", "k")
     icu.http = Http()
     assert icu.z2_floor() == 128
+
+
+def _tt_jan():
+    from app.timetable import Timetable
+
+    # an upcoming Thursday, so 8 Jan uses it as an estimate
+    day = {
+        "2026-12-10": [
+            {
+                "start": "18:00",
+                "minutes": 45,
+                "name": "Total Body Workout",
+                "instructors": ["Yuliya K"],
+                "type": "Strength",
+            },
+            {
+                "start": "19:30",
+                "minutes": 60,
+                "name": "BODYPUMP",
+                "instructors": ["Yuliya K"],
+                "type": "Strength & Conditioning",
+            },
+        ]
+    }
+    return Timetable(day, tz="UTC")
+
+
+def test_leftover_parts_named_in_title_order():
+    t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
+    s = _hr_session(
+        "m",
+        t0,
+        [(90, 150), (4, 90), (66, 130), (34, 140)],
+        "Hyroxness (Gary), BodyPump (Yuliya), Wattbike Trainerroad 30m Endurance",
+    )
+    wattbike = Activity(
+        "i9", t0 + timedelta(minutes=160), 34 * 60, "VirtualRide", "UPLOAD", None, True, True, "Endurance"
+    )
+    out = merge.plan([s], [], [wattbike], _tt_jan(), z2=120)
+    new = [a for a in out if a.kind == "upload_hr_only"]
+    assert [a.session.activity for a in new] == ["Hyroxness (Gary)", "BodyPump (Yuliya)"]
+    assert [fitwriter.icu_label(*fitwriter.sport_for_session(a.session)) for a in new] == [
+        "HighIntensityIntervalTraining",
+        "WeightTraining",
+    ]
+    hy, bp = new
+    assert hy.session.start == t0 and bp.session.start == datetime(2026, 1, 8, 19, 30, tzinfo=UTC)
+    assert bp.session.end == wattbike.start  # never overlaps the Wattbike ride
+    assert "estimated" in bp.reason
+
+
+def test_leftover_parts_split_at_hr_dip_without_timetable():
+    t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
+    s = _hr_session("m", t0, [(40, 150), (5, 85), (45, 130), (30, 140)], "Hyrox, Kettlebells, Wattbike")
+    wattbike = Activity("i9", t0 + timedelta(minutes=90), 30 * 60, "VirtualRide", "UPLOAD", None, True, True, "Ride")
+    new = [a for a in merge.plan([s], [], [wattbike]) if a.kind == "upload_hr_only"]
+    assert [a.session.activity for a in new] == ["Hyrox", "Kettlebells"]
+    dip = new[1].session.start
+    assert t0 + timedelta(minutes=40) <= dip <= t0 + timedelta(minutes=45)
+
+
+def test_gaps_on_either_side_take_their_own_parts():
+    t0 = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(45, 130), (30, 110), (45, 90)], "Rhythm (Jess), Split squats, Yoga (Sarah)")
+    hevy = Activity(
+        "i3", t0 + timedelta(minutes=45), 30 * 60, "WeightTraining", "MANUAL", None, False, False, "Split squats"
+    )
+    new = [a for a in merge.plan([s], [], [hevy]) if a.kind == "upload_hr_only"]
+    assert [(a.session.activity, a.session.start.hour, a.session.start.minute) for a in new] == [
+        ("Rhythm (Jess)", 10, 0),
+        ("Yoga (Sarah)", 11, 15),
+    ]
+
+
+def test_one_title_part_never_splits_into_two_classes():
+    t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
+    out = merge.plan([_hr_session("m", t0, [(150, 130)], "BodyPump (Yuliya)")], [], [], _tt_jan())
+    assert [a.session.activity for a in out] == ["BodyPump (Yuliya)"]
