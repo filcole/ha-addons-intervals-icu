@@ -225,7 +225,7 @@ def run_once(
         from .timetable import Timetable
 
         tt = Timetable.load(Path(cfg.data_dir) / "timetable.json", cfg.club_id)
-    uploaded = {_base(k) for k, v in state.data["done"].items() if k.endswith(":new")}
+    uploaded = {_base(k) for k, v in state.data["done"].items() if k.endswith(":new") and v.get("result") != "skipped"}
     actions = []
     for a in merge.plan(sessions, rides, activities, tt):
         if a.kind == "upload_hr_only" and _follow_rename(cfg, icu, state, a, now):

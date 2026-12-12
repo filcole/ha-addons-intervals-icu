@@ -797,3 +797,49 @@ def test_new_activities_show_start_and_end_in_uk_time():
     assert merge.Action("upload_ride", "", None, None, ride).describe().startswith("Mon 07 Dec 18:00-18:44")
     a = act("i1", T0, 30)
     assert merge.Action("add_hr", "", sess(), a).describe().startswith("Mon 07 Dec 18:00 Cycling")
+
+
+def _hr_session(sid, start, profile, label):
+    """Per-minute Myzone-style session from [(minutes, bpm), ...] blocks."""
+    hr, t = [], 0
+    for mins, bpm in profile:
+        for _ in range(mins):
+            hr.append((t, bpm))
+            t += 60
+    return HrSession(sid, start, t, label, hr)
+
+
+def test_travel_between_matched_activities_is_not_a_workout():
+    # 1 Jan: belt on 08:33-11:19; Coros parkrun 09:05-09:33 and TrainerRoad Wattbike 11:19-12:20
+    t0 = datetime(2026, 1, 1, 8, 33, tzinfo=UTC)
+    s = _hr_session(
+        "m",
+        t0,
+        [(32, 85), (28, 165), (106, 95), (60, 140)],
+        "Southsea Parkrun, Wattbike Trainerroad 1h Sweetspot 8x3:30",
+    )
+    run = Activity("i1", t0 + timedelta(minutes=32), 28 * 60, "Run", "COROS", None, True, True, "Southsea parkrun")
+    ride = Activity("i2", t0 + timedelta(minutes=166), 60 * 60, "VirtualRide", "UPLOAD", None, True, True, "Eichorn")
+    out = merge.plan([s], [], [run, ride])
+    assert [a.kind for a in out] == ["skip", "skip", "skip", "skip"]
+    gap_skips = [a for a in out if "not a workout" in a.reason]
+    assert len(gap_skips) == 2 and "median HR 85" in gap_skips[0].reason and "median HR 95" in gap_skips[1].reason
+    assert not any(a.kind == "upload_hr_only" for a in out)
+
+
+def test_unnamed_gap_with_sustained_hr_is_kept():
+    t0 = datetime(2026, 1, 3, 9, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(30, 150), (30, 145)], "Parkrun")
+    run = Activity("i1", t0, 30 * 60, "Run", "COROS", None, True, True, "Parkrun")
+    out = merge.plan([s], [], [run])
+    kept = [a for a in out if a.kind == "upload_hr_only"]
+    assert len(kept) == 1 and kept[0].session.activity == "Myzone workout" and "looks like a workout" in kept[0].reason
+
+
+def test_leftover_parts_match_by_type_and_name():
+    run = Activity("i1", T0, 60, "Run", "COROS", None, True, True, "Morning run")
+    ride = Activity("i2", T0, 60, "VirtualRide", "UPLOAD", None, True, True, "Eichorn")
+    assert merge._leftover_parts("Southsea Parkrun, Wattbike sweet spot, BodyPump (Yuliya)", [run, ride]) == [
+        "BodyPump (Yuliya)"
+    ]
+    assert merge._leftover_parts("Cyclone (Kelly), Blaze (Demi)", [], rides=1) == ["Blaze (Demi)"]

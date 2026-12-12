@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.8
+- Belt-on time outside the matched activities is only made into a new workout when it is one.
+  If the Myzone title names something besides the matched activities, that part names the gap.
+  If every part of the title is already an activity (matched by name, or by kind: a "Parkrun"
+  part and a Coros run, a "Wattbike" part and a TrainerRoad ride), the gap is treated as
+  arriving early, waiting or travelling, and skipped unless the HR stays up for 15+ minutes at
+  80% of the matched activities' median HR (and at least 100 bpm). Skips are logged with the
+  HR figures.
+
 ## 0.8.7
 - Dry-run and plan lines show the start and end time (UK time) of every new activity,
   including split-off parts, e.g. `Thu 10 Dec 18:45-19:38 Blaze (Demi): upload_hr_only ...`.
