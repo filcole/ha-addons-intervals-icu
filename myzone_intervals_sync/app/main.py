@@ -63,8 +63,9 @@ def main() -> None:
         while True:
             time.sleep(3600)
     icu = Intervals(cfg.intervals_athlete_id, cfg.intervals_api_key)
-    log.info("Sync mode: dry_run=%s, backfill_days=%s, every %s min",
-             cfg.dry_run, cfg.backfill_days, cfg.poll_interval_minutes)
+    log.info("Sync mode: dry_run=%s, backfill_from=%s, recheck_days=%s, every %s min",
+             cfg.dry_run, cfg.backfill_from or f"{cfg.backfill_days} days ago", cfg.recheck_days,
+             cfg.poll_interval_minutes)
     while True:
         try:
             with browser.browser(Path(cfg.data_dir) / "browser-state.json") as ctx:

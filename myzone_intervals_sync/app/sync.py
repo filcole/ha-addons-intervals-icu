@@ -18,6 +18,9 @@ from .state import State
 log = logging.getLogger(__name__)
 # Wait this long after a session ends before acting, so Coros/Strava uploads have arrived first
 SETTLE = timedelta(hours=3)
+# Phil may (re)name a Myzone session for up to this long afterwards. Sessions still carrying
+# Myzone's generic default title wait this long; workouts already created follow a rename.
+RENAME_WINDOW = timedelta(hours=48)
 
 
 def _key(a: Action) -> str:
@@ -78,6 +81,7 @@ def apply(icu: Intervals, ctx, a: Action) -> str:
         new_id = made.get("id") or (made.get("activities") or [{}])[0].get("id")
         if new_id:
             icu.update(new_id, name=s.activity, **fitwriter.icu_fields(*fitwriter.sport_for_session(s)))
+            a.created_id = str(new_id)
         return f"uploaded {new_id or made}"
     if a.kind == "upload_ride":
         return upload_ride(icu, ctx, a)
@@ -97,24 +101,85 @@ def _write_report(cfg: Config, actions: list[Action]) -> None:
         log.warning("Could not write the run report: %s", e)
 
 
-def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None = None) -> list[Action]:
-    today = today or date.today()
-    oldest = today - timedelta(days=cfg.backfill_days)
-    sessions, rides = [], []
+def _base(key: str) -> str:
+    """myzone:2026-12-10T17:58@1845:new -> 2026-12-10T17:58 (the Myzone session it came from)."""
+    return key.split(":", 1)[1].rsplit(":", 1)[0].split("@")[0] if key.startswith("myzone:") else key
+
+
+def _window(cfg: Config, state: State, today: date) -> tuple[date, bool]:
+    """(oldest day to look at, whether this is the one-off backfill)."""
     try:
-        sessions = myzone.fetch_sessions(ctx, oldest, today, cfg.myzone_email, cfg.myzone_password)
+        start = date.fromisoformat(cfg.backfill_from.strip()) if cfg.backfill_from else None
+    except ValueError:
+        log.warning("backfill_from %r is not a YYYY-MM-DD date; using backfill_days", cfg.backfill_from)
+        start = None
+    start = start or today - timedelta(days=cfg.backfill_days)
+    done = state.data.get("backfilled_from")
+    if done and date.fromisoformat(done) <= start:
+        return max(start, today - timedelta(days=cfg.recheck_days)), False
+    return start, True
+
+
+def _myzone_sessions(cfg: Config, ctx, oldest: date, newest: date) -> list[HrSession]:
+    """Myzone sessions in month-sized requests, so a year's backfill is not one huge download."""
+    out, day = [], oldest
+    while day <= newest:
+        end = min(newest, day + timedelta(days=30))
+        out += myzone.fetch_sessions(ctx, day, end, cfg.myzone_email, cfg.myzone_password)
+        day = end + timedelta(days=1)
+    seen = set()
+    return [s for s in out if not (s.source_id in seen or seen.add(s.source_id))]
+
+
+def _follow_rename(cfg: Config, icu: Intervals, state: State, a: Action, now: datetime) -> bool:
+    """A workout this add-on created whose Myzone title changed within RENAME_WINDOW: update its
+    name and type to match. Returns True if the action was handled here."""
+    from .fitwriter import icu_fields, sport_for_session
+    s = a.session
+    done = state.data["done"].get(_key(a))
+    if not done or not done.get("activity_id") or s.end < now - RENAME_WINDOW:
+        return bool(done)
+    fields = {"name": s.activity, **icu_fields(*sport_for_session(s))}
+    if done.get("name") == fields["name"] and done.get("type") == fields["type"]:
+        return True
+    if cfg.dry_run:
+        log.info("WOULD RENAME %s -> %s (Myzone title changed)", done["activity_id"], fields)
+        return True
+    try:
+        icu.update(done["activity_id"], **fields)
+        done.update(name=fields["name"], type=fields["type"])
+        log.info("RENAMED %s -> %s (Myzone title changed)", done["activity_id"], fields)
     except Exception:
+        log.exception("Could not rename %s", done["activity_id"])
+    return True
+
+
+def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None = None,
+             now: datetime | None = None) -> list[Action]:
+    from .timetable import _is_generic
+    today = today or date.today()
+    now = now or datetime.now(timezone.utc)
+    oldest, backfill = _window(cfg, state, today)
+    log.info("%s from %s to %s", "Backfill" if backfill else "Checking", oldest, today)
+    sessions, rides, ok = [], [], True
+    try:
+        sessions = _myzone_sessions(cfg, ctx, oldest, today)
+    except Exception:
+        ok = False
         log.exception("Could not read Myzone; carrying on without it")
     if cfg.stages_email:
         try:
             rides = stages.fetch_rides(ctx, oldest, today, cfg.stages_email, cfg.stages_password)
         except Exception:
+            ok = False
             log.exception("Could not read Stages Cloud; carrying on without it")
-    cutoff = datetime.now(timezone.utc) - SETTLE
-    recent = [s for s in sessions if s.end > cutoff] + [r for r in rides if r.end > cutoff]
-    if recent:
-        log.info("Leaving %d session(s) from the last %s for a later run", len(recent), SETTLE)
-    sessions = [s for s in sessions if s.end <= cutoff]
+    cutoff = now - SETTLE
+    # A session still called "Move"/"Workout" etc. may be named later: give it the full window.
+    waiting = [s for s in sessions if s.end > cutoff or (_is_generic(s.activity) and s.end > now - RENAME_WINDOW)]
+    waiting += [r for r in rides if r.end > cutoff]
+    if waiting:
+        log.info("Leaving %d recent session(s) for a later run (3 h settle; 48 h if still unnamed)", len(waiting))
+    sessions = [s for s in sessions if s not in waiting]
     rides = [r for r in rides if r.end <= cutoff]
     activities = icu.activities(oldest - timedelta(days=1), today + timedelta(days=1))
     log.info("Found %d Myzone sessions, %d Stages rides, %d intervals.icu activities since %s",
@@ -124,7 +189,18 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
     if cfg.club_id:
         from .timetable import Timetable
         tt = Timetable.load(Path(cfg.data_dir) / "timetable.json", cfg.club_id)
-    actions = [a for a in merge.plan(sessions, rides, activities, tt) if not state.is_done(_key(a))]
+    uploaded = {_base(k) for k, v in state.data["done"].items() if k.endswith(":new")}
+    actions = []
+    for a in merge.plan(sessions, rides, activities, tt):
+        if a.kind == "upload_hr_only" and _follow_rename(cfg, icu, state, a, now):
+            continue
+        if state.is_done(_key(a)):
+            continue
+        if a.kind == "upload_hr_only" and _base(_key(a)) in uploaded:
+            log.info("SKIP  %s (already uploaded; a later title change split it differently, "
+                     "so it is left as it is rather than adding duplicates)", a.describe())
+            continue
+        actions.append(a)
     for a in actions:
         if a.kind == "skip":
             log.info("SKIP  %s", a.describe())
@@ -137,10 +213,19 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
         try:
             result = apply(icu, ctx, a)
             log.info("DONE  %s: %s", a.describe(), result)
-            state.record(_key(a), result=result)
+            extra = {}
+            if a.created_id:
+                from .fitwriter import icu_fields, sport_for_session
+                extra = dict(activity_id=a.created_id, name=a.session.activity,
+                             type=icu_fields(*sport_for_session(a.session))["type"])
+            state.record(_key(a), result=result, **extra)
         except Exception:
             log.exception("FAILED %s", a.describe())
     if not cfg.dry_run:
+        if backfill and ok:
+            state.data["backfilled_from"] = oldest.isoformat()
+            log.info("Backfill from %s complete; from now on each run checks the last %d days",
+                     oldest, cfg.recheck_days)
         state.save()
     _write_report(cfg, actions)
     log.info("Sync pass done: %d actions. Next run in %d minutes.", len(actions), cfg.poll_interval_minutes)

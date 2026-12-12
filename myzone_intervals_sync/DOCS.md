@@ -2,7 +2,8 @@
 
 ## What it does
 
-Each run looks back `backfill_days` and, for every Myzone session:
+The first live run backfills from `backfill_from` (default 1 Jan 2026); after that each run
+only re-checks the last `recheck_days` (default 3). For every Myzone session:
 
 | intervals.icu has... | The add-on... |
 |---|---|
@@ -45,7 +46,14 @@ Discovery mode is only needed if Myzone or Stages Cloud change their websites.
 - `stages_email`, `stages_password`: stagescloud.com login (optional).
 - `intervals_athlete_id`, `intervals_api_key`: intervals.icu > Settings > Developer Settings.
 - `poll_interval_minutes`: how often to sync (default 60).
-- `backfill_days`: how far back each run looks (default 30).
+- `backfill_from`: one-off backfill start date, YYYY-MM-DD (default 2026-01-01). Set it earlier
+  to backfill further; leave it empty to use `backfill_days` instead.
+- `backfill_days`: only used when `backfill_from` is empty.
+- `recheck_days`: after the backfill, how far back each run looks (default 3).
+
+Naming in Myzone later: a session still showing Myzone's default title (e.g. "Move") waits up
+to 48 hours for you to name it. If you rename a session within 48 hours of it ending, the
+workout this add-on created follows the new name and type.
 - `club_id`: David Lloyd club for the class timetable (53 = Port Solent, 0 = off).
 - `dry_run`: on by default. The log lists what it WOULD do; nothing is changed.
 - `discovery`: see above.

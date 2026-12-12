@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+- One-off backfill from `backfill_from` (default 2026-01-01), fetched from Myzone a month at a
+  time. Once a live run completes it, it is remembered and each later run only re-checks the
+  last `recheck_days` (default 3). Dry runs always scan the whole range and save nothing.
+- Myzone renames: sessions still carrying a default title (Move, Workout...) wait up to 48 h for
+  a name; a workout already created follows a rename made within 48 h (name and type).
+
 ## 0.7.2
 - Myzone-only Cyclone, Rhythm and other indoor cycling classes are created as a Ride marked
   indoor (trainer), intervals.icu's indoor cycling, instead of VirtualRide.

@@ -416,3 +416,78 @@ def test_cyclone_is_indoor_ride():
     assert "type Ride (indoor)" in a.describe()
     sync.apply(icu, None, a)
     assert icu.calls[-1] == ("update", "i99", {"name": "Cyclone (Kelly)", "type": "Ride", "trainer": True})
+
+
+def _cfg(tmp_path, **kw):
+    from app.config import Config
+    base = dict(myzone_email="x", myzone_password="y", intervals_athlete_id="i", intervals_api_key="k",
+                dry_run=False, club_id=0, data_dir=str(tmp_path), share_dir=str(tmp_path),
+                state_file=str(tmp_path / "state.json"), backfill_from="2026-01-01")
+    base.update(kw)
+    return Config(**base)
+
+
+class WindowIcu(FakeIcu):
+    def __init__(self, acts=()):
+        super().__init__(); self.acts = list(acts); self.windows = []
+
+    def activities(self, a, b):
+        self.windows.append(a); return self.acts
+
+
+def test_backfill_once_then_recent_window(tmp_path, monkeypatch):
+    from app import myzone
+    from app.state import State
+    asked = []
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda ctx, a, b, *x, **k: asked.append((a, b)) or [])
+    cfg, st = _cfg(tmp_path), State(str(tmp_path / "state.json"))
+    today = date(2026, 12, 12)
+    sync.run_once(cfg, WindowIcu(), None, st, today=today)
+    assert asked[0][0] == date(2026, 1, 1) and asked[-1][1] == today and len(asked) == 12
+    assert st.data["backfilled_from"] == "2026-01-01"
+    asked.clear()
+    sync.run_once(cfg, WindowIcu(), None, State(str(tmp_path / "state.json")), today=today)
+    assert asked == [(date(2026, 12, 9), today)]
+
+
+def test_dry_run_backfills_every_time(tmp_path, monkeypatch):
+    from app import myzone
+    from app.state import State
+    asked = []
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda ctx, a, b, *x, **k: asked.append(a) or [])
+    cfg = _cfg(tmp_path, dry_run=True)
+    sync.run_once(cfg, WindowIcu(), None, State(cfg.state_file), today=date(2026, 12, 12))
+    assert asked[0] == date(2026, 1, 1) and not (tmp_path / "state.json").exists()
+
+
+def test_unnamed_session_waits_for_a_name(tmp_path, monkeypatch):
+    from app import myzone
+    from app.state import State
+    now = T0 + timedelta(hours=10)
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess(label="Move"), sess("m2", label="Blaze")])
+    cfg = _cfg(tmp_path, dry_run=True)
+    out = sync.run_once(cfg, WindowIcu(), None, State(cfg.state_file), today=T0.date(), now=now)
+    assert [a.session.activity for a in out] == ["Blaze"]
+    out = sync.run_once(cfg, WindowIcu(), None, State(cfg.state_file), today=T0.date(),
+                        now=T0 + timedelta(hours=50))
+    assert sorted(a.session.activity for a in out) == ["Blaze", "Move"]
+
+
+def test_rename_in_myzone_updates_created_workout(tmp_path, monkeypatch):
+    from app import myzone
+    from app.state import State
+    title = ["Blaze"]
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess(label=title[0])])
+    cfg, icu = _cfg(tmp_path), WindowIcu()
+    sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=4))
+    assert icu.calls[-1] == ("update", "i99", {"name": "Blaze", "type": "HighIntensityIntervalTraining"})
+    title[0] = "Yoga (Sarah)"
+    icu.calls.clear()
+    out = sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=20))
+    assert out == [] and icu.calls == [("update", "i99", {"name": "Yoga (Sarah)", "type": "Yoga"})]
+    icu.calls.clear()  # same title again: nothing to do
+    sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=21))
+    assert icu.calls == []
+    title[0] = "Pilates"  # after 48 h a rename is no longer followed
+    sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=60))
+    assert icu.calls == []

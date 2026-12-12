@@ -44,6 +44,7 @@ class Action:
     session: HrSession | None = None
     activity: Activity | None = None
     ride: RideFile | None = None
+    created_id: str | None = None  # set by sync.apply when a new intervals.icu activity is made
 
     def changes(self) -> str:
         """What the name and type end up as in intervals.icu."""
