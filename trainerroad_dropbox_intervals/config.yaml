@@ -6,8 +6,6 @@ url: https://github.com/filcole/ha-addons-intervals-icu
 arch:
   - aarch64
   - amd64
-startup: application
-boot: auto
 init: false
 options:
   intervals_athlete_id: ""

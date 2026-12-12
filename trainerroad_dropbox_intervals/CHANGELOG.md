@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.3
+- Removed `startup`/`boot` from config.yaml (they were the defaults; flagged by the HA add-on linter).
 - Code formatting and lint fixes from adding CI checks; no change in behaviour.
 
 ## 0.3.2

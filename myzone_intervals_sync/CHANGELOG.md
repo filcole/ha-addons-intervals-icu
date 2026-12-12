@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.6
+- Removed `startup`/`boot` from config.yaml (they were the defaults; flagged by the HA add-on linter).
 - Fix: an intervals.icu start time with no zone and no local zone crashed (`timezone` was not imported).
 - Code tidy-up from adding lint, formatting and type checks; no change in behaviour.
 
