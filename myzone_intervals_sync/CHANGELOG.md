@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+- Fix: Myzone CSV rows where the move name contains a comma no longer break parsing.
+- One Myzone session that spans several activities (belt left on between classes) now adds
+  heart rate to each of them, using only the minutes that overlap each one.
+- Sport for Myzone-only sessions comes from the move name first (Reformer, Blaze, Cyclone...),
+  then Myzone's activity type.
+
 ## 0.4.1
 - Myzone icon and logo.
 

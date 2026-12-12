@@ -16,6 +16,9 @@ Nothing is ever deleted. Extra data is uploaded onto the existing activity with
 intervals.icu's file upload for an activity, so it keeps its id, name, description, RPE,
 gear and comments.
 
+If you keep the Myzone belt on across back-to-back classes, the one long Myzone session is
+split: each activity it covers gets just its own minutes of heart rate.
+
 ## First run: dry run
 
 1. Fill in the Myzone, Stages Cloud and intervals.icu details. Leave `dry_run` on and
