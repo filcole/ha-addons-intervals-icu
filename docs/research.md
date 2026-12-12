@@ -25,7 +25,11 @@ What happens today: Stages Studio pushes the class ride to Strava, and intervals
 from Strava. Since Strava's Nov 2024 API terms, intervals.icu can show Strava-sourced activities
 but can't hand them out through its own API, and some data is missing.
 
-Options, best first:
+**Update (Phil, 12 Dec):** stagescloud.com has a Workout Details page per class with an
+"Export to FIT" option (power, cadence, speed, time). This is now the primary source; the
+add-on logs in to stagescloud.com with Playwright and downloads the FIT. Strava is a fallback only.
+
+Original options considered:
 
 1. **Strava "export original" per activity (recommended).** Each of Phil's own activities can be
    downloaded as the original file from the Strava website (`/activities/{id}/export_original`)
