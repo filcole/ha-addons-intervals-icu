@@ -1,0 +1,1 @@
+# myzone-intervals-sync
