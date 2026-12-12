@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.9
+- Belt-on time between activities counts as a workout when the HR is at or above the bottom of
+  your intervals.icu HR Z2 for 7+ minutes (zones read from your sport settings, Run first).
+  The 80%-of-median rule is only a fallback if zones can't be read.
+- Leftover time is considered from 7 minutes (was 15), so a short piece like a 2K row (~8 min)
+  is kept.
+
 ## 0.8.8
 - Belt-on time outside the matched activities is only made into a new workout when it is one.
   If the Myzone title names something besides the matched activities, that part names the gap.

@@ -21,8 +21,8 @@ from zoneinfo import ZoneInfo
 from .model import Activity, HrSession, RideFile
 
 MIN_OVERLAP = 0.5  # share of the shorter of the two that must overlap to count as a match
-MIN_GAP_MINUTES = 15  # belt-on time outside every matched activity that becomes its own workout
-MIN_GAP_SAMPLES = 10
+MIN_GAP_MINUTES = 7  # belt-on time outside the matched activities worth a look (a 2K row is ~8 min)
+MIN_GAP_SAMPLES = 5
 
 
 def _aware(d: datetime) -> datetime:
@@ -208,20 +208,29 @@ def _hr_stats(hr: list[tuple[int, int]]) -> tuple[int, float]:
     return (vals[len(vals) // 2] if vals else 0), _spacing(hr)
 
 
-def looks_like_workout(part: HrSession, reference: list[int]) -> tuple[bool, str]:
+def looks_like_workout(part: HrSession, reference: list[int], z2: int | None = None) -> tuple[bool, str]:
     """Is this stretch of belt-on time a workout, or arriving early, standing around or
-    travelling between activities? A workout keeps the HR up: at least MIN_GAP_MINUTES at or
-    above 80% of the median HR of the activities either side (and never below 100 bpm)."""
-    ref = sorted(reference)
-    ref_median = ref[len(ref) // 2] if ref else 0
-    threshold = max(100, round(0.8 * ref_median))
+    travelling between activities? A workout keeps the HR in Phil's intervals.icu Z2 or above
+    (z2 = the bottom of Z2) for at least MIN_GAP_MINUTES. Without zones, 80% of the median HR
+    of the matched activities (never below 100 bpm) stands in for Z2."""
+    if z2:
+        threshold, basis = z2, "Z2"
+    else:
+        ref = sorted(reference)
+        threshold, basis = max(100, round(0.8 * (ref[len(ref) // 2] if ref else 0))), "fallback"
     median, step = _hr_stats(part.hr)
     minutes_up = sum(1 for _, b in part.hr if b >= threshold) * step / 60
-    stats = f"median HR {median}, {minutes_up:.0f} of {part.duration_s // 60} min at {threshold}+ bpm"
+    stats = f"median HR {median}, {minutes_up:.0f} of {part.duration_s // 60} min at {threshold}+ bpm ({basis})"
     return minutes_up >= MIN_GAP_MINUTES, stats
 
 
-def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity], timetable=None) -> list[Action]:
+def plan(
+    sessions: list[HrSession],
+    rides: list[RideFile],
+    activities: list[Activity],
+    timetable=None,
+    z2: int | None = None,
+) -> list[Action]:
     actions: list[Action] = []
     used_rides: set[str] = set()
 
@@ -262,7 +271,7 @@ def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Acti
                 continue
             # Every part of the title is already an activity, so this is probably arriving
             # early, waiting or travelling between them. Only keep it if the HR says workout.
-            ok, stats = looks_like_workout(part, reference)
+            ok, stats = looks_like_workout(part, reference, z2)
             if not ok:
                 part.activity = f"{s.activity} (between activities)"
                 actions.append(Action("skip", f"belt-on time outside the activities, not a workout: {stats}", part))
