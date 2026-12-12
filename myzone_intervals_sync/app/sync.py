@@ -82,6 +82,8 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
         except NotImplementedError as e:
             log.warning("%s", e)
     activities = icu.activities(oldest - timedelta(days=1), today + timedelta(days=1))
+    log.info("Found %d Myzone sessions, %d Stages rides, %d intervals.icu activities since %s",
+             len(sessions), len(rides), len(activities), oldest)
 
     actions = [a for a in merge.plan(sessions, rides, activities) if not state.is_done(_key(a))]
     for a in actions:
@@ -99,4 +101,5 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
         except Exception:
             log.exception("FAILED %s", a.describe())
     state.save()
+    log.info("Sync pass done: %d actions. Next run in %d minutes.", len(actions), cfg.poll_interval_minutes)
     return actions

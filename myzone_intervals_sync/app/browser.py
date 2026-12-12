@@ -64,16 +64,19 @@ def goto(page, url: str, attempts: int = 3) -> None:
 
 
 def login(page, url: str, email: str, password: str) -> None:
+    log.info("Opening %s", url)
     goto(page, url)
     if not page.locator(PASS_SEL).count():
         log.info("Already signed in at %s", url)
         return
+    log.info("Signing in at %s", page.url)
     page.locator(EMAIL_SEL).first.fill(email)
     page.locator(PASS_SEL).first.fill(password)
     page.locator(PASS_SEL).first.press("Enter")
     page.wait_for_load_state("networkidle")
     if page.locator(PASS_SEL).count():
         raise RuntimeError(f"Sign-in at {url} did not get past the password form")
+    log.info("Signed in, now at %s", page.url)
 
 
 def discover(ctx, name: str, login_url: str, email: str, password: str,
@@ -100,6 +103,7 @@ def discover(ctx, name: str, login_url: str, email: str, password: str,
     page.on("download", lambda d: found.append({"download": d.url, "filename": d.suggested_filename}))
     login(page, login_url, email, password)
     for url in visit:
+        log.info("Discovery: visiting %s", url)
         try:
             goto(page, url)
             links = page.eval_on_selector_all(
@@ -110,7 +114,12 @@ def discover(ctx, name: str, login_url: str, email: str, password: str,
             for text in click_texts:
                 loc = page.get_by_text(text, exact=False)
                 if loc.count():
-                    loc.first.click(); page.wait_for_load_state("networkidle")
+                    log.info("Discovery: clicking '%s'", text)
+                    loc.first.click()
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=20000)
+                    except Exception:
+                        pass
         except Exception as e:  # keep going: partial results are still useful
             log.warning("Discovery visit %s failed: %s", url, e)
     found.append({"final_url": page.url, "title": page.title()})

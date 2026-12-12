@@ -26,6 +26,7 @@ def run_discovery(cfg: Config) -> None:
                      stages.DISCOVERY_PAGES, ("Workouts", "History")))
     with browser.browser(Path("/data/browser-state.json")) as ctx:
         for name, url, email, password, pages, clicks in jobs:
+            log.info("Discovery for %s: starting", name)
             try:  # one site failing must not stop the other
                 browser.discover(ctx, name, url, email, password, pages, out, click_texts=clicks)
             except Exception:
@@ -54,7 +55,7 @@ def main() -> None:
         while True:
             time.sleep(3600)
     icu = Intervals(cfg.intervals_athlete_id, cfg.intervals_api_key)
-    log.info("Starting: dry_run=%s, backfill_days=%s, every %s min",
+    log.info("Sync mode: dry_run=%s, backfill_days=%s, every %s min",
              cfg.dry_run, cfg.backfill_days, cfg.poll_interval_minutes)
     while True:
         try:

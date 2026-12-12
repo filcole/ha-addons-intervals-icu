@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.3
+- Progress logging for discovery (each site, sign-in, page and click) and for each sync pass.
+
 ## 0.2.2
 - Logs its version at startup.
 
