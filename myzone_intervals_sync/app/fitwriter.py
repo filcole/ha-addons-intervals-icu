@@ -25,6 +25,13 @@ SPORTS = [
     ("spin", Sport.CYCLING, SubSport.INDOOR_CYCLING),
     ("yoga", Sport.TRAINING, SubSport.YOGA),
     ("pilates", Sport.TRAINING, SubSport.PILATES),
+    ("reformer", Sport.TRAINING, SubSport.PILATES),
+    ("cyclone", Sport.CYCLING, SubSport.INDOOR_CYCLING),
+    ("wattbike", Sport.CYCLING, SubSport.INDOOR_CYCLING),
+    ("bodypump", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
+    ("pump", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
+    ("kettlebell", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
+    ("circuit", Sport.HIIT, SubSport.HIIT),
     ("blaze", Sport.HIIT, SubSport.HIIT),
     ("hiit", Sport.HIIT, SubSport.HIIT),
     ("weighttraining", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
@@ -89,8 +96,18 @@ def _header(builder: FitFileBuilder, start: datetime) -> None:
     builder.add_all([fid, ev])
 
 
+def sport_for_session(s: HrSession, label: str | None = None) -> tuple[Sport, SubSport]:
+    """First of: explicit label, the move's name (e.g. "Blaze (Demi)"), Myzone's activity type."""
+    for text in (label, s.activity, s.activity_type):
+        if text:
+            sport, sub = sport_for(text)
+            if (sport, sub) != (Sport.TRAINING, SubSport.GENERIC):
+                return sport, sub
+    return Sport.TRAINING, SubSport.GENERIC
+
+
 def hr_only_fit(s: HrSession, label: str | None = None) -> bytes:
-    sport, sub = sport_for(label or s.activity_type or s.activity)
+    sport, sub = sport_for_session(s, label)
     b = FitFileBuilder(auto_define=True, min_string_size=50)
     _header(b, s.start)
     hrs = []

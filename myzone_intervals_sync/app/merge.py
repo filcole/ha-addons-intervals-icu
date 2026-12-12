@@ -50,32 +50,56 @@ class Action:
         return f"{when} {what}: {self.kind}{target} ({self.reason})"
 
 
+def matches(start: datetime, end: datetime, items: list, min_overlap: float = MIN_OVERLAP) -> list:
+    """Every item that overlaps enough. A belt left on across back-to-back classes gives one long
+    Myzone session that fully covers several activities, so all of them count."""
+    return [i for i in items if overlap_ratio(start, end, i.start, i.end) >= min_overlap]
+
+
+def clip(s: HrSession, start: datetime, end: datetime) -> HrSession:
+    """The part of a Myzone session between start and end, re-based to start."""
+    shift = int((start - s.start).total_seconds())
+    hr = [(t - shift, bpm) for t, bpm in s.hr if 0 <= t - shift <= (end - start).total_seconds()]
+    return HrSession(f"{s.source_id}@{start:%H%M}", start, int((end - start).total_seconds()),
+                     s.activity, hr, s.activity_type)
+
+
+def _for_activity(s: HrSession, act: Activity, ride: RideFile | None) -> Action:
+    if act.is_strava_stub and ride:
+        return Action("upload_ride", "replace Strava copy with Stages FIT + Myzone HR", s, act, ride)
+    if act.has_hr:
+        return Action("skip", f"{act.source or 'existing'} activity already has HR", s, act)
+    if act.has_streams:
+        return Action("add_hr", "activity has no HR; adding Myzone HR only", s, act)
+    if act.is_manual:
+        return Action("add_hr_manual", "manual entry (e.g. Hevy) has no HR; adding Myzone HR",
+                      clip(s, act.start, act.end), act)
+    return Action("skip", f"{act.source or 'existing'} activity has no data streams to add HR to", s, act)
+
+
 def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity]) -> list[Action]:
     actions: list[Action] = []
     used_rides: set[str] = set()
 
     for s in sorted(sessions, key=lambda x: x.start):
-        act = best_match(s.start, s.end, activities)
-        ride = best_match(s.start, s.end, [r for r in rides if r.source_id not in used_rides])
-        if ride:
-            used_rides.add(ride.source_id)
-
-        if act and act.has_hr:
-            actions.append(Action("skip", f"{act.source or 'existing'} activity already has HR", s, act))
-        elif act and act.has_streams:
-            actions.append(Action("add_hr", "activity has no HR; adding Myzone HR only", s, act))
-        elif act and act.is_manual:
-            actions.append(Action("add_hr_manual", "manual entry (e.g. Hevy) has no HR; adding Myzone HR", s, act))
-        elif act and act.is_strava_stub and ride:
-            actions.append(Action("upload_ride", "replace Strava copy with Stages FIT + Myzone HR", s, act, ride))
-        elif act:
-            actions.append(Action("skip", f"{act.source or 'existing'} activity has no data streams to add HR to", s, act))
-        elif ride:
-            actions.append(Action("upload_ride", "not in intervals.icu; Stages FIT + Myzone HR", s, None, ride))
-        elif not s.hr:
-            actions.append(Action("skip", "Myzone session has no HR samples", s))
-        else:
-            actions.append(Action("upload_hr_only", "only Myzone has this session", s))
+        acts = matches(s.start, s.end, activities)
+        free_rides = [r for r in rides if r.source_id not in used_rides]
+        sess_rides = matches(s.start, s.end, free_rides)
+        if not acts and not sess_rides:
+            if not s.hr:
+                actions.append(Action("skip", "Myzone session has no HR samples", s))
+            else:
+                actions.append(Action("upload_hr_only", "only Myzone has this session", s))
+            continue
+        for act in sorted(acts, key=lambda a: a.start):
+            ride = best_match(act.start, act.end, [r for r in sess_rides if r.source_id not in used_rides])
+            if ride:
+                used_rides.add(ride.source_id)
+            actions.append(_for_activity(s, act, ride))
+        for ride in sess_rides:
+            if ride.source_id not in used_rides:
+                used_rides.add(ride.source_id)
+                actions.append(Action("upload_ride", "not in intervals.icu; Stages FIT + Myzone HR", s, None, ride))
 
     for r in rides:
         if r.source_id in used_rides:

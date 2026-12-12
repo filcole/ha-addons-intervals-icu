@@ -212,3 +212,41 @@ def test_fetch_sessions_uses_csv_and_types():
     assert b.activity_type == "HIIT" and a.activity_type is None
     assert ("https://moves.myzone.org/sessioncsv/movesbyrangecsv.php",
             {"start": "2026-12-11", "end": "2026-12-11"}) in req.calls
+
+
+def test_csv_name_with_unquoted_comma_and_24h_time():
+    from app import myzone_csv
+    text = ("Start,End,,,MEPs,Duration,Time in Zone,Average Effort,Average Heart Rate,Calories,"
+            "Peak Heart Rate,Date,Z0,Z1,Z2,Z3,Z4,Z5,M0,M1,M2,M3,M4,M5,Class,\r\n"
+            "5:57 PM,7:40 PM,Cyclone, then Blaze,1000001,159,103,90,70%,130,900,170,2026-12-10,"
+            "1,2,3,4,5,6,0,0,0,0,0,0,0\r\n\r\nTime,hr\r\n2026-12-10 17:57,100\r\n2026-12-10 17:58,101\r\n")
+    [s] = myzone_csv.parse(text)
+    assert s.activity == "Cyclone, then Blaze"
+    assert s.start.hour == 17 and s.start.minute == 57 and s.duration_s == 103 * 60
+    assert s.hr == [(0, 100), (60, 101)]
+
+
+def test_belt_left_on_covers_two_activities():
+    long = sess(mins=110)  # 18:00-19:50, belt worn for a cycle class then Blaze
+    stages_ride = act("i10", T0 + timedelta(minutes=1), 44, source="UPLOAD", has_hr=False)
+    hevy = act("i11", T0 + timedelta(minutes=60), 45, source="MANUAL", has_hr=False, has_streams=False)
+    coros = act("i12", T0 + timedelta(minutes=50), 8, source="COROS", has_hr=True)
+    out = merge.plan([long], [], [stages_ride, hevy, coros])
+    assert [(a.kind, a.activity.id) for a in out] == [
+        ("add_hr", "i10"), ("skip", "i12"), ("add_hr_manual", "i11")]
+    manual = out[2].session  # clipped to the Hevy entry's window
+    assert manual.start == hevy.start and manual.hr[0] == (0, 120 + 60)
+    assert len({sync._key(a) for a in out}) == 3
+
+
+def test_belt_left_on_covers_two_stages_rides():
+    long = sess(mins=100)
+    r1, r2 = RideFile("s1", T0, 45 * 60), RideFile("s2", T0 + timedelta(minutes=50), 45 * 60)
+    out = merge.plan([long], [r1, r2], [])
+    assert [(a.kind, a.ride.source_id) for a in out] == [("upload_ride", "s1"), ("upload_ride", "s2")]
+
+
+def test_sport_from_name_before_type():
+    s = sess(label="Reformer Refine (Beth)")
+    s.activity_type = "Other"
+    assert fitwriter.sport_for_session(s)[1].name == "PILATES"

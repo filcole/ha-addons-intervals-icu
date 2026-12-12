@@ -21,8 +21,9 @@ SETTLE = timedelta(hours=3)
 
 
 def _key(a: Action) -> str:
+    target = a.activity.id if a.activity else (f"stages-{a.ride.source_id}" if a.ride else "new")
     if a.session:
-        return f"myzone:{a.session.source_id}"
+        return f"myzone:{a.session.source_id.split('@')[0]}:{target}"
     return f"stages:{a.ride.source_id}"
 
 

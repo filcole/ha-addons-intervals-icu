@@ -1,45 +1,77 @@
-"""Parse Myzone's Activity Report CSV (moves.myzone.org > Activity Report > CSV download).
+"""Parse Myzone's Activity Report CSV (moves.myzone.org/sessioncsv/movesbyrangecsv.php).
 
 Layout: for each move, a header row starting "Start,End", one summary row, a blank line,
 then "Time,hr" and one heart-rate row per minute in local time, then a blank line.
-Summary columns used: 0 start ("8:05 PM"), 1 end, 2 move name, 5 duration (minutes), 11 date.
+
+The summary row isn't safely quoted: a move name with a comma spills into extra columns.
+So columns are found from the ends instead of by fixed index: start and end are the first
+two, the date is the first YYYY-MM-DD field, duration (minutes) is 6 before the date, and
+the name is everything between End and the belt number (9 before the date).
 """
 from __future__ import annotations
 
 import csv
 import io
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .model import HrSession
+
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TIME_FMT = ("%I:%M %p", "%H:%M")
+
+
+def _time(date: str, value: str, zone) -> datetime:
+    for fmt in TIME_FMT:
+        try:
+            return datetime.strptime(f"{date} {value.strip()}", f"%Y-%m-%d {fmt}").replace(tzinfo=zone)
+        except ValueError:
+            pass
+    raise ValueError(f"Unrecognised Myzone time {value!r}")
+
+
+def parse_summary(row: list[str], zone) -> HrSession | None:
+    d = next((i for i, v in enumerate(row) if DATE.match(v.strip())), None)
+    if d is None or d < 9:
+        return None
+    date = row[d].strip()
+    start, end = _time(date, row[0], zone), _time(date, row[1], zone)
+    if end < start:  # crossed midnight
+        end += timedelta(days=1)
+    try:
+        minutes = int(float(row[d - 6] or 0))
+    except ValueError:
+        minutes = 0
+    name = ",".join(row[2:d - 8]).strip()
+    duration = max(minutes * 60, int((end - start).total_seconds()))
+    return HrSession(source_id=start.strftime("%Y-%m-%dT%H:%M"), start=start,
+                     duration_s=duration, activity=name)
 
 
 def parse(text: str, tz: str = "Europe/London") -> list[HrSession]:
     zone = ZoneInfo(tz)
     rows = list(csv.reader(io.StringIO(text.lstrip("﻿"))))
     sessions: list[HrSession] = []
+    current: HrSession | None = None
     i = 0
     while i < len(rows):
         row = rows[i]
         if row[:2] == ["Start", "End"] and i + 1 < len(rows):
-            s = rows[i + 1]
-            start = datetime.strptime(f"{s[11]} {s[0]}", "%Y-%m-%d %I:%M %p").replace(tzinfo=zone)
-            end = datetime.strptime(f"{s[11]} {s[1]}", "%Y-%m-%d %I:%M %p").replace(tzinfo=zone)
-            if end < start:  # crossed midnight
-                end += timedelta(days=1)
-            duration = max(int(float(s[5] or 0)) * 60, int((end - start).total_seconds()))
-            session = HrSession(source_id=start.strftime("%Y-%m-%dT%H:%M"), start=start,
-                                duration_s=duration, activity=s[2].strip())
-            sessions.append(session)
+            current = parse_summary(rows[i + 1], zone)
+            if current:
+                sessions.append(current)
             i += 2
             continue
-        if row[:2] == ["Time", "hr"] and sessions:
+        if row[:2] == ["Time", "hr"] and current:
             i += 1
             while i < len(rows) and rows[i] and rows[i][0][:1].isdigit():
-                t = datetime.strptime(rows[i][0], "%Y-%m-%d %H:%M").replace(tzinfo=zone)
-                if rows[i][1].strip():
-                    sessions[-1].hr.append((int((t - sessions[-1].start).total_seconds()),
-                                            int(float(rows[i][1]))))
+                try:
+                    t = datetime.strptime(rows[i][0].strip(), "%Y-%m-%d %H:%M").replace(tzinfo=zone)
+                    if len(rows[i]) > 1 and rows[i][1].strip():
+                        current.hr.append((int((t - current.start).total_seconds()), int(float(rows[i][1]))))
+                except ValueError:
+                    pass
                 i += 1
             continue
         i += 1
