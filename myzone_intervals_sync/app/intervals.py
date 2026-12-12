@@ -25,8 +25,12 @@ def _dt(value: str, local_zone: str | None = None) -> datetime:
 
 
 def parse_activity(a: dict) -> Activity | None:
+    offset = None
     if a.get("start_date"):
         start = _dt(a["start_date"])
+        if a.get("start_date_local"):
+            local = datetime.fromisoformat(a["start_date_local"].replace("Z", ""))
+            offset = local.replace(tzinfo=None) - start.astimezone(UTC).replace(tzinfo=None)
     elif a.get("start_date_local"):  # some entries (e.g. manual ones) only have local time
         start = _dt(a["start_date_local"], a.get("timezone") or "Europe/London")
     else:
@@ -46,6 +50,7 @@ def parse_activity(a: dict) -> Activity | None:
         name=a.get("name"),
         tags=list(a.get("tags") or []),
         timezone=a.get("timezone"),
+        utc_offset=offset,
         description=a.get("description"),
     )
 

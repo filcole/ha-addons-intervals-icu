@@ -456,32 +456,41 @@ def _recognised(name: str, classes: list) -> bool:
 
 def localise(sessions: list[HrSession], activities: list[Activity], home: str = "Europe/London") -> list[HrSession]:
     """Myzone gives wall-clock times in whatever zone the phone was in, but they are read as UK
-    time. On a day abroad (every intervals.icu activity that day was recorded in one other zone,
-    or the days either side were) re-read the session in that zone (Venice, 25 Oct: otherwise the
-    marathon's last hour looks like an extra workout)."""
+    time. On a day abroad (every intervals.icu activity that day was recorded at one other UTC
+    offset, or the days either side were) re-read the session at that offset (Venice, 25 Oct:
+    otherwise the marathon's last hour looks like an extra workout)."""
     from dataclasses import replace
+    from datetime import timezone
     from zoneinfo import ZoneInfo
 
-    zones: dict = {}
+    uk = ZoneInfo(home)
+    days: dict = {}
     for a in activities:
-        tz = a.timezone or home
-        try:
-            day = _aware(a.start).astimezone(ZoneInfo(tz)).date()
-        except Exception:
-            continue
-        zones.setdefault(day, set()).add(tz)
+        start = _aware(a.start)
+        off = a.utc_offset
+        if a.timezone:
+            try:
+                off = start.astimezone(ZoneInfo(a.timezone)).utcoffset()
+            except Exception:
+                pass
+        home_off = start.astimezone(uk).utcoffset() or timedelta(0)
+        if off is None:
+            off = home_off
+        away = off != home_off
+        day = (start.astimezone(UTC) + off).date()
+        days.setdefault(day, set()).add(off if away else None)
 
-    def away(day) -> str | None:
-        z = zones.get(day)
+    def offset(day) -> timedelta | None:
+        z = days.get(day)
         if z is None:
-            before, after = zones.get(day - timedelta(days=1)), zones.get(day + timedelta(days=1))
+            before, after = days.get(day - timedelta(days=1)), days.get(day + timedelta(days=1))
             z = before if before and before == after else None
-        return next(iter(z)) if z and len(z) == 1 and home not in z else None
+        return next(iter(z)) if z and len(z) == 1 and None not in z else None
 
     out = []
     for s in sessions:
-        zone = away(s.start.date())
-        out.append(replace(s, start=s.start.replace(tzinfo=ZoneInfo(zone))) if zone else s)
+        off = offset(s.start.date())
+        out.append(replace(s, start=s.start.replace(tzinfo=timezone(off))) if off is not None else s)
     return out
 
 
@@ -559,7 +568,7 @@ def plan(
             beside = _next_to(active, covered)
             if beside:
                 # 6 Oct: the 9 minutes before the watch was started are the class's warm-up.
-                part.activity = f"{s.activity} ({beside} of a matched activity)"
+                part.activity = f"{s.activity} (warm-up {beside} a matched activity)"
                 actions.append(Action("skip", f"belt-on time just {beside} a matched activity: {stats}", part))
                 continue
             kept = clip(s, *active)

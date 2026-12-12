@@ -1099,6 +1099,31 @@ def test_parse_activity_keeps_timezone():
     assert a is not None and a.timezone == "Europe/Rome"
 
 
+def test_session_abroad_found_from_local_start_time():
+    # the activities list gives no timezone, but start_date_local is an hour ahead of start_date
+    from zoneinfo import ZoneInfo
+
+    run = parse_activity(
+        {
+            "id": "i1",
+            "start_date": "2026-10-25T08:41:31Z",
+            "start_date_local": "2026-10-25T09:41:31",
+            "elapsed_time": 236 * 60,
+            "type": "Run",
+            "source": "COROS",
+            "average_heartrate": 140,
+        }
+    )
+    assert run is not None and run.utc_offset == timedelta(hours=1)
+    uk = ZoneInfo("Europe/London")
+    s = _hr_session("m", datetime(2026, 10, 25, 9, 41, tzinfo=uk), [(236, 150), (5, 80)], "Venice Marathon")
+    assert [a.kind for a in merge.plan([s], [], [run], z2=135)] == ["skip"]
+    home = parse_activity({"id": "i2", "start_date": "2026-07-05T08:00:00Z", "start_date_local": "2026-07-05T09:00:00"})
+    assert home is not None
+    s2 = _hr_session("m2", datetime(2026, 7, 5, 9, 0, tzinfo=uk), [(30, 150)], "Run")
+    assert merge.localise([s2], [home])[0].start == s2.start  # BST is home, not abroad
+
+
 def test_class_names_go_to_the_gap_the_timetable_puts_them_in():
     # 4 Apr: belt on 09:19-13:32, one Coros workout 09:55-10:26; Rhythm and Yoga come after it
     t0 = datetime(2026, 4, 4, 9, 19, tzinfo=UTC)
