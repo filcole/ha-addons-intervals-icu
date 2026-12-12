@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+- Myzone-only Cyclone, Rhythm and other indoor cycling classes are created as a Ride marked
+  indoor (trainer), intervals.icu's indoor cycling, instead of VirtualRide.
+
 ## 0.7.1
 - Dry runs no longer write state. Earlier dry runs saved their skips; those are cleared once on
   first start (nothing has run live yet).

@@ -408,3 +408,11 @@ def test_old_dry_run_skips_cleared_from_state(tmp_path):
     st = State(str(p))
     assert list(st.data["done"]) == ["myzone:b:new"]
     assert json.loads(p.read_text())["schema"] == 2
+
+
+def test_cyclone_is_indoor_ride():
+    icu = FakeIcu()
+    a = merge.Action("upload_hr_only", "", sess(label="Cyclone (Kelly)"))
+    assert "type Ride (indoor)" in a.describe()
+    sync.apply(icu, None, a)
+    assert icu.calls[-1] == ("update", "i99", {"name": "Cyclone (Kelly)", "type": "Ride", "trainer": True})

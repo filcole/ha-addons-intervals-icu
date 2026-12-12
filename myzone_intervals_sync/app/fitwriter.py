@@ -144,7 +144,7 @@ def read_records(fit: bytes) -> list[dict]:
 
 # FIT sport/sub-sport -> the intervals.icu activity type the add-on sets on new workouts
 ICU_TYPES = {
-    (Sport.CYCLING, SubSport.INDOOR_CYCLING): "VirtualRide",
+    (Sport.CYCLING, SubSport.INDOOR_CYCLING): "Ride",  # plus trainer=true: intervals.icu's indoor ride
     (Sport.CYCLING, None): "Ride",
     (Sport.TRAINING, SubSport.YOGA): "Yoga",
     (Sport.TRAINING, SubSport.PILATES): "Pilates",
@@ -158,6 +158,20 @@ ICU_TYPES = {
 
 def icu_type(sport: Sport, sub: SubSport) -> str:
     return ICU_TYPES.get((sport, sub)) or ICU_TYPES.get((sport, None)) or "Workout"
+
+
+def icu_fields(sport: Sport, sub: SubSport) -> dict:
+    """Fields to set on a new intervals.icu activity: its type, and the indoor (trainer) flag,
+    which also makes intervals.icu use the indoor FTP."""
+    out = {"type": icu_type(sport, sub)}
+    if sub in (SubSport.INDOOR_CYCLING, SubSport.INDOOR_ROWING, SubSport.INDOOR_RUNNING):
+        out["trainer"] = True
+    return out
+
+
+def icu_label(sport: Sport, sub: SubSport) -> str:
+    f = icu_fields(sport, sub)
+    return f["type"] + (" (indoor)" if f.get("trainer") else "")
 
 
 def read_sport(fit: bytes) -> tuple[Sport, SubSport]:

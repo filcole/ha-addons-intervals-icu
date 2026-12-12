@@ -47,11 +47,11 @@ class Action:
 
     def changes(self) -> str:
         """What the name and type end up as in intervals.icu."""
-        from .fitwriter import icu_type, sport_for_session
+        from .fitwriter import icu_label, sport_for_session
         if self.kind == "skip":
             return ""
         if self.kind == "upload_hr_only":
-            return f'new: name "{self.session.activity}", type {icu_type(*sport_for_session(self.session))}'
+            return f'new: name "{self.session.activity}", type {icu_label(*sport_for_session(self.session))}'
         a = self.activity
         if a:
             return f'name "{a.name or "?"}" and type {a.type or "?"} unchanged'

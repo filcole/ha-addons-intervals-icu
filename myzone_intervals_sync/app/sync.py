@@ -77,7 +77,7 @@ def apply(icu: Intervals, ctx, a: Action) -> str:
         made = icu.upload(f"myzone-{s.source_id}.fit", fit, name=s.activity, external_id=f"myzone-{s.source_id}")
         new_id = made.get("id") or (made.get("activities") or [{}])[0].get("id")
         if new_id:
-            icu.update(new_id, name=s.activity, type=fitwriter.icu_type(*fitwriter.sport_for_session(s)))
+            icu.update(new_id, name=s.activity, **fitwriter.icu_fields(*fitwriter.sport_for_session(s)))
         return f"uploaded {new_id or made}"
     if a.kind == "upload_ride":
         return upload_ride(icu, ctx, a)
