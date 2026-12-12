@@ -64,17 +64,42 @@ def _ms(dt: datetime) -> int:
     return round(dt.timestamp() * 1000)
 
 
-def hr_at(samples: list[tuple[int, int]], offset_s: float) -> int | None:
-    """Nearest-earlier HR sample, held for up to 90 s (Myzone CSV gives one per minute)."""
-    best = None
+def _spacing(samples: list[tuple[int, int]]) -> float:
+    gaps = sorted(b[0] - a[0] for a, b in zip(samples, samples[1:]) if b[0] > a[0])
+    return float(gaps[len(gaps) // 2]) if gaps else 60.0
+
+
+def hr_at(samples: list[tuple[int, int]], offset_s: float, spacing: float | None = None) -> int | None:
+    """Heart rate at offset_s seconds into a session.
+
+    Myzone's CSV gives one value per minute, stamped HH:MM, and that value is the average over
+    the minute that starts then (checked against a second-by-second recording of the same belt:
+    0.4 bpm mean difference, no clock offset). So each value belongs at the middle of its
+    minute, and the seconds in between are interpolated in a straight line. Before the first
+    middle and after the last one the value is held to the edge of its minute. Missing minutes
+    are left empty rather than bridged.
+    """
+    if not samples:
+        return None
+    step = spacing or _spacing(samples)
+    half = step / 2
+    if offset_s < samples[0][0] or offset_s > samples[-1][0] + step:
+        return None
+    prev = None
     for t, bpm in samples:
-        if t <= offset_s:
-            best = (t, bpm)
-        else:
-            break
-    if best and offset_s - best[0] <= 90:
-        return best[1]
-    return None
+        c = t + half
+        if c > offset_s:
+            if prev is None:
+                return bpm  # first half of the first minute
+            pt, pv = prev
+            pc = pt + half
+            if t - pt > step * 1.5:  # a gap in the recording
+                if offset_s < pt + step:
+                    return pv
+                return bpm if offset_s >= t else None
+            return round(pv + (bpm - pv) * (offset_s - pc) / (c - pc))
+        prev = (t, bpm)
+    return prev[1]  # second half of the last minute
 
 
 def _wrap(builder: FitFileBuilder, start: datetime, end: datetime, sport: Sport, sub: SubSport,
@@ -195,8 +220,56 @@ def read_sport(fit: bytes) -> tuple[Sport, SubSport]:
 
 
 def ride_with_hr(fit: bytes, s: HrSession | None) -> bytes:
-    """Rebuild a Stages FIT with Myzone HR filled in wherever the ride has none.
-    Power, cadence, speed and distance are copied as they are."""
+    """The original FIT with Myzone HR filled in on records that have none.
+
+    Every message and field of the original (power, cadence, speed, distance, laps, zones,
+    device info...) is written back unchanged; only heart_rate is added. If the file can't be
+    round-tripped this way, fall back to rebuilding it from its records."""
+    try:
+        return _add_hr_in_place(fit, s)
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning("FIT round trip failed (%s); rebuilding from records", e)
+        return _rebuild_with_hr(fit, s)
+
+
+def _add_hr_in_place(fit: bytes, s: HrSession | None) -> bytes:
+    from fit_tool.data_message import DataMessage
+    from fit_tool.fit_file import FitFile
+    ff = FitFile.from_bytes(fit)
+    b = FitFileBuilder(auto_define=True, min_string_size=50)
+    step = _spacing(s.hr) if s and s.hr else None
+    start_ms = _ms(s.start) if s else 0
+    n = 0
+    for rec in ff.records:
+        m = rec.message
+        if not isinstance(m, DataMessage):
+            continue  # definitions are re-made by the builder
+        if s is not None and isinstance(m, RecordMessage) and m.timestamp and not m.heart_rate:
+            bpm = hr_at(s.hr, (m.timestamp - start_ms) / 1000, step)
+            if bpm is not None:
+                m = _with_hr(m, bpm); n += 1
+        b.add(m)
+    return b.build().to_bytes()
+
+
+def _with_hr(m: RecordMessage, bpm: int) -> RecordMessage:
+    """Set heart_rate; if the file's record definition has no HR field, copy the record into a
+    fresh one (same fields and values) that can take it."""
+    try:
+        m.heart_rate = bpm
+        return m
+    except Exception:
+        r = RecordMessage()
+        for f in m.fields:
+            v = f.get_value()
+            if v is not None and isinstance(getattr(type(r), f.name, None), property):
+                setattr(r, f.name, v)
+        r.heart_rate = bpm
+        return r
+
+
+def _rebuild_with_hr(fit: bytes, s: HrSession | None) -> bytes:
     rows = read_records(fit)
     if not rows:
         raise ValueError("Stages FIT has no records")

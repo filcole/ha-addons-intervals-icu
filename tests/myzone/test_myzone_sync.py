@@ -508,3 +508,29 @@ def test_quiet_hours():
     assert quiet_wait("00:00-05:50", d(5, 50)) is None and quiet_wait("00:00-05:50", d(23, 59)) is None
     assert quiet_wait("23:00-06:00", d(23, 30)) == timedelta(hours=6, minutes=30)
     assert quiet_wait("", d(3, 0)) is None
+
+
+def test_minute_hr_placed_mid_minute_and_interpolated():
+    mz = [(0, 100), (60, 110), (120, 130)]  # HH:MM values = average of the minute starting then
+    assert fitwriter.hr_at(mz, 0) == 100 and fitwriter.hr_at(mz, 30) == 100   # first half held
+    assert fitwriter.hr_at(mz, 60) == 105 and fitwriter.hr_at(mz, 90) == 110  # straight line
+    assert fitwriter.hr_at(mz, 150) == 130 and fitwriter.hr_at(mz, 180) == 130
+    assert fitwriter.hr_at(mz, 181) is None and fitwriter.hr_at(mz, -1) is None
+
+
+def test_missing_minutes_are_not_bridged():
+    mz = [(0, 100), (60, 100), (300, 150), (360, 150)]
+    assert fitwriter.hr_at(mz, 110) == 100 and fitwriter.hr_at(mz, 200) is None
+    assert fitwriter.hr_at(mz, 300) == 150
+
+
+def test_ride_with_hr_keeps_every_original_message():
+    def load(b):
+        return [(f.name, {x.name: x.value for x in f.fields if x.value is not None and x.name != "heart_rate"})
+                for f in _records(b)]
+    s = HrSession("m", T0, 180, "Cyclone", [(0, 100), (60, 110), (120, 120)])
+    out = fitwriter.ride_with_hr(STAGES_FIT, s)
+    assert load(out) == load(STAGES_FIT)
+    recs = [m for m in _records(out) if m.name == "record"]
+    assert [r.get_value("heart_rate") for r in recs[29:32]] == [100, 100, 100]
+    assert recs[60].get_value("heart_rate") == 105

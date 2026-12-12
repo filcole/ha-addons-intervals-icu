@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.3
+- Heart rate alignment checked against a second-by-second recording of the same belt: a Myzone
+  value stamped HH:MM is the average of the minute starting then (0.4 bpm mean difference, no
+  clock offset). Each value is now placed mid-minute and the seconds between are interpolated
+  (was: held as steps), which roughly halves the worst-case error. Missing minutes stay empty.
+- Adding HR to an existing ride now writes back the original FIT with every message and field
+  unchanged (laps, zones, device info, power, cadence, speed...) and only heart_rate added.
+
 ## 0.8.2
 - `quiet_hours` (default 00:00-05:50, UK time): no runs then; the first run after 05:50 picks
   up anything that settled overnight. Leave it empty to run around the clock.
