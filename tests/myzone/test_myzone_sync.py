@@ -788,3 +788,12 @@ def test_naive_start_date_is_read_as_utc():
 
     assert _dt("2026-12-11T20:05:00").isoformat() == "2026-12-11T20:05:00+00:00"
     assert _dt("2026-07-01T07:00:00", "Europe/London").isoformat() == "2026-07-01T07:00:00+01:00"
+
+
+def test_new_activities_show_start_and_end_in_uk_time():
+    s = sess(start=datetime(2026, 7, 1, 17, 0, tzinfo=UTC), mins=45, label="Blaze")
+    assert merge.Action("upload_hr_only", "", s).describe().startswith("Wed 01 Jul 18:00-18:45 Blaze")
+    ride = RideFile("s1", datetime(2026, 12, 7, 18, 0, 58, tzinfo=UTC), 2614)
+    assert merge.Action("upload_ride", "", None, None, ride).describe().startswith("Mon 07 Dec 18:00-18:44")
+    a = act("i1", T0, 30)
+    assert merge.Action("add_hr", "", sess(), a).describe().startswith("Mon 07 Dec 18:00 Cycling")
