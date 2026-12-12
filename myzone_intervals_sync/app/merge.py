@@ -114,6 +114,8 @@ def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this sessi
     """Upload a session only Myzone has; split it per class when the timetable shows the belt
     stayed on across back-to-back classes. The Myzone title wins for naming when it fits."""
     if timetable is None:
+        if not s.activity.strip():
+            s.activity = "Myzone workout"
         return [Action("upload_hr_only", why, s)]
     from . import timetable as tt
 
@@ -128,6 +130,8 @@ def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this sessi
                 s.activity = c.label
             if not s.activity_type:
                 s.activity_type = c.class_type or c.name
+        if not s.activity.strip():
+            s.activity = "Myzone workout"
         note = f"; timetable: {c.label}{' (estimated)' if c and c.estimated else ''}" if c else ""
         return [Action("upload_hr_only", why + note, s)]
     out = []
@@ -153,14 +157,68 @@ def gaps(start: datetime, end: datetime, covered: list[tuple[datetime, datetime]
     return [(a, b) for a, b in out if b > a]
 
 
-def _leftover_title(title: str, names: list[str]) -> str:
-    """Drop the title parts that name an activity already matched; the rest names the gap."""
+# intervals.icu types that count as the same kind of workout when matching title parts
+_KIND = {
+    "VirtualRide": "Ride",
+    "GravelRide": "Ride",
+    "MountainBikeRide": "Ride",
+    "VirtualRun": "Run",
+    "TrailRun": "Run",
+    "VirtualRow": "Rowing",
+    "OpenWaterSwim": "Swim",
+}
+
+
+def _kind(icu_type: str | None) -> str | None:
+    if not icu_type or icu_type in ("Workout", "Other"):
+        return None
+    return _KIND.get(icu_type, icu_type)
+
+
+def _part_kind(part: str) -> str | None:
+    from .fitwriter import icu_type, sport_for
+
+    return _kind(icu_type(*sport_for(part)))
+
+
+def _leftover_parts(title: str, acts: list[Activity], rides: int = 0) -> list[str]:
+    """Title parts not accounted for by the matched activities. A part is accounted for when it
+    shares a word with an activity's name, or is the same kind of workout as one (a "Southsea
+    Parkrun" part and a Coros run; a "Wattbike ..." part and a TrainerRoad ride)."""
     from . import timetable as tt
 
-    taken = set().union(*[tt._words(n) for n in names if n]) if names else set()
     parts = tt.title_parts(title)
-    rest = [p for p in parts if not (tt._words(p) & taken)]
-    return ", ".join(rest) if rest and len(rest) < len(parts) else title
+    pool = [(tt._words(a.name or ""), _kind(a.type)) for a in acts] + [(set(), "Ride")] * rides
+    rest = []
+    for p in parts:
+        words, kind = tt._words(p), _part_kind(p)
+        hit = next((i for i, (w, k) in enumerate(pool) if (words & w) or (kind and kind == k)), None)
+        if hit is None:
+            rest.append(p)
+        else:
+            pool.pop(hit)  # each activity accounts for one part
+    return rest
+
+
+def _hr_stats(hr: list[tuple[int, int]]) -> tuple[int, float]:
+    """(median bpm, sample spacing in s)."""
+    from .fitwriter import _spacing
+
+    vals = sorted(b for _, b in hr)
+    return (vals[len(vals) // 2] if vals else 0), _spacing(hr)
+
+
+def looks_like_workout(part: HrSession, reference: list[int]) -> tuple[bool, str]:
+    """Is this stretch of belt-on time a workout, or arriving early, standing around or
+    travelling between activities? A workout keeps the HR up: at least MIN_GAP_MINUTES at or
+    above 80% of the median HR of the activities either side (and never below 100 bpm)."""
+    ref = sorted(reference)
+    ref_median = ref[len(ref) // 2] if ref else 0
+    threshold = max(100, round(0.8 * ref_median))
+    median, step = _hr_stats(part.hr)
+    minutes_up = sum(1 for _, b in part.hr if b >= threshold) * step / 60
+    stats = f"median HR {median}, {minutes_up:.0f} of {part.duration_s // 60} min at {threshold}+ bpm"
+    return minutes_up >= MIN_GAP_MINUTES, stats
 
 
 def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity], timetable=None) -> list[Action]:
@@ -189,15 +247,28 @@ def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Acti
         # Belt left on before/after/between the matched activities: those minutes are another
         # class or workout nobody else recorded, so they become their own HR-only workouts.
         covered = [(i.start, i.end) for i in [*acts, *sess_rides]]
-        title = _leftover_title(s.activity, [a.name for a in acts])
+        rest = _leftover_parts(s.activity, acts, len(sess_rides))
+        reference = [b for w0, w1 in covered for _, b in clip(s, w0, w1).hr]
         for a, b in gaps(s.start, s.end, covered):
             if (b - a).total_seconds() < MIN_GAP_MINUTES * 60:
                 continue
             part = clip(s, a, b)
             if len(part.hr) < MIN_GAP_SAMPLES:
                 continue
-            part.activity = title
-            actions.extend(_myzone_only(part, timetable, "Myzone time outside the matched activities"))
+            if rest:
+                # The title names something besides the matched activities: that's this gap.
+                part.activity = ", ".join(rest)
+                actions.extend(_myzone_only(part, timetable, "Myzone time outside the matched activities"))
+                continue
+            # Every part of the title is already an activity, so this is probably arriving
+            # early, waiting or travelling between them. Only keep it if the HR says workout.
+            ok, stats = looks_like_workout(part, reference)
+            if not ok:
+                part.activity = f"{s.activity} (between activities)"
+                actions.append(Action("skip", f"belt-on time outside the activities, not a workout: {stats}", part))
+                continue
+            part.activity = ""
+            actions.extend(_myzone_only(part, timetable, f"unnamed Myzone time that looks like a workout: {stats}"))
 
     for r in rides:
         if r.source_id in used_rides:
