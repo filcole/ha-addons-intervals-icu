@@ -4,6 +4,9 @@
 - Fix: sessions abroad were still read as UK time, because intervals.icu's activity list has
   no time zone. The zone is now worked out from each activity's local and UTC start times.
 - Log wording: "warm-up before a matched activity".
+- Library chatter (urllib3 "Starting new HTTPS connection", asyncio "Using selector") is
+  kept to warnings even when log_level is debug, so the Home Assistant log viewer stays usable.
+  log_level (info by default) still controls the add-on's own lines.
 
 ## 0.9.4
 Fixes from the 0.9.2 full-year dry run:

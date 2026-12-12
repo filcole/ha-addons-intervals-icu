@@ -1208,3 +1208,14 @@ def test_myzone_blaze_tag_is_dropped_from_titles():
     assert clean_title("Yoga (Sarah) (BLAZE 45)") == "Yoga (Sarah)"
     assert clean_title("Stiff Back Blaze Turbo (Sam) (BLAZE TURBO") == "Stiff Back Blaze Turbo (Sam)"
     assert clean_title("(BLAZE 45)") == "Blaze" and clean_title("6.15am Demi BLAZE !") == "6.15am Demi BLAZE !"
+
+
+def test_library_debug_lines_are_quiet():
+    import logging
+
+    from app.main import quiet_libraries
+
+    quiet_libraries()
+    assert not logging.getLogger("urllib3.connectionpool").isEnabledFor(logging.DEBUG)
+    assert not logging.getLogger("asyncio").isEnabledFor(logging.INFO)
+    assert logging.getLogger("urllib3").isEnabledFor(logging.WARNING)
