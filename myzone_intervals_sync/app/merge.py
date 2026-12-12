@@ -375,6 +375,7 @@ def plan(
             else:
                 actions.extend(_myzone_only(s, timetable))
             continue
+        lone_rides: list[RideFile] = []  # Stages rides that are not already an intervals.icu activity
         for act in sorted(acts, key=lambda a: a.start):
             ride = best_match(act.start, act.end, [r for r in sess_rides if r.source_id not in used_rides])
             if ride:
@@ -383,11 +384,14 @@ def plan(
         for ride in sess_rides:
             if ride.source_id not in used_rides:
                 used_rides.add(ride.source_id)
+                lone_rides.append(ride)
                 actions.append(Action("upload_ride", "not in intervals.icu; Stages FIT + Myzone HR", s, None, ride))
         # Belt left on before/after/between the matched activities: those minutes are another
         # class or workout nobody else recorded, so they become their own HR-only workouts.
         covered = [(i.start, i.end) for i in [*acts, *sess_rides]]
-        parts, matched, owners = _title_layout(s.activity, acts, sess_rides)
+        # A Stages ride that is the same class as an intervals.icu activity must not count twice,
+        # or it soaks up a title part (2 Jan: the Cyclone ride took "Pilates (Louise)").
+        parts, matched, owners = _title_layout(s.activity, acts, lone_rides)
         # Tags from Phil's own title words (e.g. Hyrox) go onto the activity that part matched;
         # its name and type stay as they are.
         for i, act in owners.items():

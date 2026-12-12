@@ -1050,3 +1050,17 @@ def test_report_shows_each_myzone_session_with_decisions_indented(tmp_path):
     assert "[Gym Workout]: 194 min, avg HR 140, max 150" in lines[0]
     assert len(lines) == 4 and all(x.startswith("    ") for x in lines[1:])
     assert lines[1].startswith("    SKIP ") and lines[2].startswith("    WOULD Thu 08 Jan 17:56-19:30 Hyroxness")
+
+
+def test_stages_copy_of_an_activity_does_not_take_a_title_part():
+    # 2 Jan: Cyclone in intervals.icu (from Stages) and the same ride in Stages Cloud, then Pilates
+    t0 = datetime(2026, 1, 2, 10, 33, tzinfo=UTC)
+    s = _hr_session("m", t0, [(48, 140), (69, 89)], "Cyclone (Kelly), Pilates (Louise)")
+    s.activity_type = "Indoor Cycling"
+    cyclone = Activity("i1", t0, 48 * 60, "VirtualRide", "UPLOAD", None, False, True, "CYCLONE")
+    ride = RideFile("s1", t0, 48 * 60)
+    out = merge.plan([s], [ride], [cyclone], z2=135)
+    assert [a.kind for a in out] == ["add_hr", "upload_hr_only"]
+    pilates = out[1].session
+    assert pilates.activity == "Pilates (Louise)" and pilates.start == t0 + timedelta(minutes=48)
+    assert fitwriter.icu_label(*fitwriter.sport_for_session(pilates)) == "Pilates"
