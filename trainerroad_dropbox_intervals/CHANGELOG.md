@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1
+- TrainerRoad icon and logo (TR mark from Simple Icons, brand red #DA291C).
+
 ## 0.3.0
 - Now lives in filcole/ha-addons-intervals-icu alongside the Myzone add-on. Add that repository in Home Assistant; options and behaviour are unchanged.
 
