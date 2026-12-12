@@ -6,3 +6,6 @@ __pycache__/
 options.json
 state.json
 data/
+
+# Synthetic test fixtures are committed; real exports must never be.
+!tests/**/data/

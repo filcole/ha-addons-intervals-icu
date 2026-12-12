@@ -1,0 +1,37 @@
+# Tooling config for the whole repo (both add-ons). Not a package: each add-on is built
+# by Home Assistant from its own Dockerfile and requirements.txt.
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+  "E", "W",  # pycodestyle
+  "F",       # pyflakes: unused/undefined names
+  "I",       # import sorting
+  "UP",      # pyupgrade
+  "B",       # bugbear: likely bugs
+  "SIM",     # simplifications
+  "C4",      # comprehensions
+  "RUF",     # ruff-specific
+]
+ignore = [
+  "SIM105",  # try/except/pass is fine for best-effort cleanup
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E731"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "sync"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true

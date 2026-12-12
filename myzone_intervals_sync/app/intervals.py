@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import gzip
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import requests
 
