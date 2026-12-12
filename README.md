@@ -11,11 +11,16 @@ paste `https://github.com/filcole/ha-addons-intervals-icu`), then install either
 
 Each add-on has its own image, options, state and logs, so a problem in one doesn't stop the other.
 
-## Tests
+## Development
+
+[![CI](https://github.com/filcole/ha-addons-intervals-icu/actions/workflows/ci.yml/badge.svg)](https://github.com/filcole/ha-addons-intervals-icu/actions/workflows/ci.yml)
+
+Changes go through pull requests; CI runs lint, format, type checks, tests and add-on checks.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```
-pip install -r myzone_intervals_sync/requirements.txt -r trainerroad_dropbox_intervals/app/requirements.txt pytest
-pytest tests
+pip install -r requirements-dev.txt
+ruff check . && ruff format --check . && pytest
 ```
 
 Research behind the Myzone design: `docs/research.md`.
