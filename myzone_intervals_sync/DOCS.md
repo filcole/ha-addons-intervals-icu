@@ -18,12 +18,12 @@ intervals.icu's file upload for an activity, so it keeps its id, name, descripti
 gear and comments.
 
 If you keep the Myzone belt on across back-to-back classes, the one long Myzone session is
-split: each activity it covers gets just its own minutes of heart rate. Any 15+ minutes of
+split: each activity it covers gets just its own minutes of heart rate. Any 7+ minutes of
 belt-on time outside those activities (say BodyPump straight after a Cyclone ride) becomes its
 own heart-rate-only workout, named from the leftover parts of your Myzone title
 ("Cyclone (Kelly), BodyPump (Yuliya)" gives "BodyPump (Yuliya)") and the timetable. When every
 part of the title is already an activity, the time in between is taken to be arriving early,
-waiting or travelling, and skipped unless your heart rate stayed up like a workout.
+waiting or travelling, and skipped unless your heart rate stayed in your intervals.icu Z2 or above for 7+ minutes.
 
 If only Myzone has a long session that covers back-to-back classes, the add-on checks the
 David Lloyd timetable (`club_id`, 53 = Port Solent) and uploads one activity per class, split

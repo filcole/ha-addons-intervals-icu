@@ -227,7 +227,13 @@ def run_once(
         tt = Timetable.load(Path(cfg.data_dir) / "timetable.json", cfg.club_id)
     uploaded = {_base(k) for k, v in state.data["done"].items() if k.endswith(":new") and v.get("result") != "skipped"}
     actions = []
-    for a in merge.plan(sessions, rides, activities, tt):
+    z2 = None
+    try:
+        z2 = icu.z2_floor()
+        log.info("HR Z2 starts at %s bpm (intervals.icu zones)", z2)
+    except Exception as e:
+        log.warning("Could not read HR zones from intervals.icu (%s); using a fallback threshold", e)
+    for a in merge.plan(sessions, rides, activities, tt, z2):
         if a.kind == "upload_hr_only" and _follow_rename(cfg, icu, state, a, now):
             continue
         if state.is_done(_key(a)):

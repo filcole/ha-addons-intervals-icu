@@ -401,7 +401,7 @@ def test_belt_left_on_remainder_after_stages_ride_becomes_own_workout():
 
 def test_short_gaps_between_activities_are_ignored():
     s = sess(mins=60)
-    a1 = act("i30", T0 + timedelta(minutes=2), 50, source="UPLOAD", has_hr=False)
+    a1 = act("i30", T0 + timedelta(minutes=2), 53, source="UPLOAD", has_hr=False)
     out = merge.plan([s], [], [a1])
     assert kinds(out) == ["add_hr"]
 
@@ -843,3 +843,42 @@ def test_leftover_parts_match_by_type_and_name():
         "BodyPump (Yuliya)"
     ]
     assert merge._leftover_parts("Cyclone (Kelly), Blaze (Demi)", [], rides=1) == ["Blaze (Demi)"]
+
+
+def test_gap_judged_against_z2():
+    # parkrun matched; then 8 minutes rowing hard, then 20 minutes standing around
+    t0 = datetime(2026, 1, 3, 9, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(30, 150), (8, 135), (20, 95)], "Parkrun")
+    run = Activity("i1", t0, 30 * 60, "Run", "COROS", None, True, True, "Parkrun")
+    out = merge.plan([s], [], [run], z2=128)
+    [kept] = [a for a in out if a.kind == "upload_hr_only"]
+    assert "8 of 28 min at 128+ bpm (Z2)" in kept.reason
+    out = merge.plan([s], [], [run], z2=140)
+    assert not [a for a in out if a.kind == "upload_hr_only"]
+    assert any("not a workout" in a.reason and "(Z2)" in a.reason for a in out)
+
+
+def test_named_short_row_after_run_is_its_own_workout():
+    t0 = datetime(2026, 1, 3, 9, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(30, 150), (8, 160)], "Parkrun, 2K row")
+    run = Activity("i1", t0, 30 * 60, "Run", "COROS", None, True, True, "Parkrun")
+    [_, row] = merge.plan([s], [], [run], z2=128)
+    assert row.kind == "upload_hr_only" and row.session.activity == "2K row" and row.session.duration_s == 480
+
+
+def test_z2_floor_from_sport_settings():
+    from app.intervals import Intervals
+
+    class Http:
+        def get(self, url, **k):
+            body = {
+                "sportSettings": [
+                    {"types": ["Ride", "VirtualRide"], "hr_zones": [130, 150, 170]},
+                    {"types": ["Run"], "hr_zones": [127, 147, 160]},
+                ]
+            }
+            return type("R", (), {"status_code": 200, "json": lambda _s: body, "raise_for_status": lambda _s: None})()
+
+    icu = Intervals("i1", "k")
+    icu.http = Http()
+    assert icu.z2_floor() == 128
