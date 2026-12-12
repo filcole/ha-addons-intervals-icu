@@ -67,6 +67,14 @@ class Intervals:
                                        params=params, files={"file": (filename, content)}))
         return r.json()
 
+    def update(self, activity_id: str, **fields) -> dict:
+        """PUT /activity/{id}: set fields such as name and type. Never deletes anything."""
+        fields = {k: v for k, v in fields.items() if v}
+        if not fields:
+            return {}
+        r = self._check(self.http.put(f"{BASE}/activity/{activity_id}", json=fields))
+        return r.json() if r.content else {}
+
     def replace_file(self, activity_id: str, filename: str, content: bytes) -> dict:
         """Upload a new file onto an existing activity (POST /activity/{id}/file).
         The activity keeps its id, name, RPE, gear, comments and edited intervals."""

@@ -45,11 +45,24 @@ class Action:
     activity: Activity | None = None
     ride: RideFile | None = None
 
+    def changes(self) -> str:
+        """What the name and type end up as in intervals.icu."""
+        from .fitwriter import icu_type, sport_for_session
+        if self.kind == "skip":
+            return ""
+        if self.kind == "upload_hr_only":
+            return f'new: name "{self.session.activity}", type {icu_type(*sport_for_session(self.session))}'
+        a = self.activity
+        if a:
+            return f'name "{a.name or "?"}" and type {a.type or "?"} unchanged'
+        return "new: Stages ride, name and type from the Stages FIT"
+
     def describe(self) -> str:
         when = (self.session or self.ride or self.activity).start.strftime("%a %d %b %H:%M")
         what = self.session.activity if self.session else "Stages ride"
         target = f" -> {self.activity.id}" if self.activity else ""
-        return f"{when} {what}: {self.kind}{target} ({self.reason})"
+        ch = self.changes()
+        return f"{when} {what}: {self.kind}{target} ({self.reason})" + (f" [{ch}]" if ch else "")
 
 
 def matches(start: datetime, end: datetime, items: list, min_overlap: float = MIN_OVERLAP) -> list:

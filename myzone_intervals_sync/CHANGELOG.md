@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.1
+- Dry runs no longer write state. Earlier dry runs saved their skips; those are cleared once on
+  first start (nothing has run live yet).
+- Each plan line ends with what intervals.icu will show, e.g.
+  `[new: name "Blaze (Demi)", type HighIntensityIntervalTraining]` or
+  `[name "Bulgarians" and type WeightTraining unchanged]`.
+- New HR-only workouts get their name and type set explicitly after upload. Existing activities
+  get their original name and type put back after a file upload, so they never change.
+- A Stages FIT rebuilt with Myzone HR keeps the original file's sport.
+
 ## 0.7.0
 - Belt left on: minutes of a Myzone session outside the activities it matched (15+ min) become
   their own HR-only workouts, named from the leftover parts of the Myzone title, then the

@@ -32,7 +32,13 @@ def add_hr(icu: Intervals, a: Action) -> str:
     Myzone HR added and upload it onto the same activity. Nothing is deleted."""
     merged = fitwriter.ride_with_hr(icu.original_file(a.activity.id), a.session)
     icu.replace_file(a.activity.id, f"{a.activity.id}-hr.fit", merged)
+    _keep_name_type(icu, a.activity)
     return f"added HR to {a.activity.id}"
+
+
+def _keep_name_type(icu: Intervals, act: Activity) -> None:
+    """A new file can make intervals.icu re-detect the name/type; put the originals back."""
+    icu.update(act.id, name=act.name, type=act.type)
 
 
 def add_hr_manual(icu: Intervals, a: Action) -> str:
@@ -41,6 +47,7 @@ def add_hr_manual(icu: Intervals, a: Action) -> str:
     act, s = a.activity, a.session
     fit = fitwriter.hr_only_fit(s, label=act.type or s.activity)
     icu.replace_file(act.id, f"myzone-{s.source_id}.fit", fit)
+    _keep_name_type(icu, act)
     return f"added HR to manual entry {act.id}"
 
 
@@ -51,6 +58,7 @@ def upload_ride(icu: Intervals, ctx, a: Action) -> str:
     if a.activity:
         try:
             icu.replace_file(a.activity.id, name, fit)
+            _keep_name_type(icu, a.activity)
             return f"replaced data on {a.activity.id} with Stages FIT"
         except requests.HTTPError:
             log.warning("Could not upload onto %s; adding as a new activity instead "
@@ -64,8 +72,13 @@ def apply(icu: Intervals, ctx, a: Action) -> str:
     if a.kind == "add_hr_manual":
         return add_hr_manual(icu, a)
     if a.kind == "upload_hr_only":
-        fit = fitwriter.hr_only_fit(a.session)
-        return f"uploaded {icu.upload(f'myzone-{a.session.source_id}.fit', fit, name=a.session.activity, external_id=f'myzone-{a.session.source_id}')}"
+        s = a.session
+        fit = fitwriter.hr_only_fit(s)
+        made = icu.upload(f"myzone-{s.source_id}.fit", fit, name=s.activity, external_id=f"myzone-{s.source_id}")
+        new_id = made.get("id") or (made.get("activities") or [{}])[0].get("id")
+        if new_id:
+            icu.update(new_id, name=s.activity, type=fitwriter.icu_type(*fitwriter.sport_for_session(s)))
+        return f"uploaded {new_id or made}"
     if a.kind == "upload_ride":
         return upload_ride(icu, ctx, a)
     return "skipped"
@@ -115,7 +128,8 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
     for a in actions:
         if a.kind == "skip":
             log.info("SKIP  %s", a.describe())
-            state.record(_key(a), result="skipped", reason=a.reason)
+            if not cfg.dry_run:  # a dry run never writes state
+                state.record(_key(a), result="skipped", reason=a.reason)
             continue
         if cfg.dry_run:
             log.info("WOULD %s", a.describe())
@@ -126,7 +140,8 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
             state.record(_key(a), result=result)
         except Exception:
             log.exception("FAILED %s", a.describe())
-    state.save()
+    if not cfg.dry_run:
+        state.save()
     _write_report(cfg, actions)
     log.info("Sync pass done: %d actions. Next run in %d minutes.", len(actions), cfg.poll_interval_minutes)
     return actions

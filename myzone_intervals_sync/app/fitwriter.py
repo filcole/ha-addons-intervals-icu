@@ -142,6 +142,39 @@ def read_records(fit: bytes) -> list[dict]:
     return out
 
 
+# FIT sport/sub-sport -> the intervals.icu activity type the add-on sets on new workouts
+ICU_TYPES = {
+    (Sport.CYCLING, SubSport.INDOOR_CYCLING): "VirtualRide",
+    (Sport.CYCLING, None): "Ride",
+    (Sport.TRAINING, SubSport.YOGA): "Yoga",
+    (Sport.TRAINING, SubSport.PILATES): "Pilates",
+    (Sport.TRAINING, SubSport.STRENGTH_TRAINING): "WeightTraining",
+    (Sport.HIIT, None): "HighIntensityIntervalTraining",
+    (Sport.ROWING, None): "Rowing",
+    (Sport.RUNNING, None): "Run",
+    (Sport.SWIMMING, None): "Swim",
+}
+
+
+def icu_type(sport: Sport, sub: SubSport) -> str:
+    return ICU_TYPES.get((sport, sub)) or ICU_TYPES.get((sport, None)) or "Workout"
+
+
+def read_sport(fit: bytes) -> tuple[Sport, SubSport]:
+    """Sport/sub-sport from a FIT's session message, so a rebuilt file keeps the original's."""
+    try:
+        with fitdecode.FitReader(io.BytesIO(fit)) as reader:
+            for frame in reader:
+                if isinstance(frame, fitdecode.FitDataMessage) and frame.name in ("session", "sport"):
+                    sp = frame.get_value("sport", fallback=None)
+                    sub = frame.get_value("sub_sport", fallback=None)
+                    if isinstance(sp, str):
+                        return Sport[sp.upper()], SubSport[(sub or "generic").upper()]
+    except Exception:
+        pass
+    return Sport.CYCLING, SubSport.INDOOR_CYCLING
+
+
 def ride_with_hr(fit: bytes, s: HrSession | None) -> bytes:
     """Rebuild a Stages FIT with Myzone HR filled in wherever the ride has none.
     Power, cadence, speed and distance are copied as they are."""
@@ -164,5 +197,5 @@ def ride_with_hr(fit: bytes, s: HrSession | None) -> bytes:
         if bpm is not None:
             r.heart_rate = bpm; hrs.append(bpm)
         b.add(r)
-    _wrap(b, start, end, Sport.CYCLING, SubSport.INDOOR_CYCLING, hrs)
+    _wrap(b, start, end, *read_sport(fit), hrs)
     return b.build().to_bytes()

@@ -106,6 +106,11 @@ class FakeIcu:
     def upload(self, fn, content, name=None, external_id=None):
         self.calls.append(("upload", name)); return {"activities": [{"id": "i99"}]}
 
+    def update(self, id, **fields):
+        fields = {k: v for k, v in fields.items() if v}
+        if fields:
+            self.calls.append(("update", id, fields))
+
 
 def _manual_action():
     a = act("i3", T0, 40, source="MANUAL", has_hr=False, has_streams=False)
@@ -116,14 +121,15 @@ def _manual_action():
 def test_manual_hr_uploaded_onto_same_activity():
     icu = FakeIcu()
     sync.add_hr_manual(icu, _manual_action())
-    assert icu.calls == [("replace", "i3")]
+    assert icu.calls == [("replace", "i3"),
+                         ("update", "i3", {"name": "Bulgarians", "type": "WeightTraining"})]
 
 
 def test_stages_activity_gets_hr_in_place():
     icu = FakeIcu()
     a = act("i2", T0, 2, source="UPLOAD", has_hr=False)
     sync.add_hr(icu, merge.Action("add_hr", "", sess(mins=5), a))
-    assert icu.calls == [("replace", "i2")]
+    assert icu.calls == [("replace", "i2"), ("update", "i2", {"type": "Ride"})]
 
 
 def test_strava_copy_never_deleted(monkeypatch):
@@ -354,3 +360,51 @@ def test_estimated_timetable_needs_title_to_name_class():
     assert b.session.activity == "Workout" and "timetable" not in b.reason
     [c] = merge.plan([sess("m3", start=t0, mins=45, label="Blaze")], [], [], t)
     assert c.session.activity_type == "HIIT" and "estimated" in c.reason
+
+
+def test_hr_only_upload_sets_name_and_type():
+    icu = FakeIcu()
+    s = sess(label="Blaze (Demi)")
+    a = merge.Action("upload_hr_only", "", s)
+    assert 'name "Blaze (Demi)", type HighIntensityIntervalTraining' in a.describe()
+    sync.apply(icu, None, a)
+    assert icu.calls[-1] == ("update", "i99", {"name": "Blaze (Demi)",
+                                                "type": "HighIntensityIntervalTraining"})
+
+
+def test_existing_activity_name_type_shown_unchanged():
+    a = _manual_action()
+    assert 'name "Bulgarians" and type WeightTraining unchanged' in a.describe()
+
+
+def test_ride_with_hr_keeps_original_sport():
+    out = fitwriter.ride_with_hr(STAGES_FIT, sess(mins=5))
+    assert fitwriter.read_sport(out) == fitwriter.read_sport(STAGES_FIT)
+
+
+def test_dry_run_never_writes_state(tmp_path, monkeypatch):
+    from app import myzone
+    from app.config import Config
+    from app.state import State
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess(start=T0 - timedelta(days=1))])
+    coros = act("i1", T0 - timedelta(days=1), 45)  # has HR -> skip
+
+    class Icu(FakeIcu):
+        def activities(self, a, b): return [coros]
+    cfg = Config(myzone_email="x", myzone_password="y", intervals_athlete_id="i", intervals_api_key="k",
+                 dry_run=True, club_id=0, data_dir=str(tmp_path), share_dir=str(tmp_path),
+                 state_file=str(tmp_path / "state.json"))
+    st = State(cfg.state_file)
+    out = sync.run_once(cfg, Icu(), None, st, today=T0.date())
+    assert kinds(out) == ["skip"] and not (tmp_path / "state.json").exists() and not st.data["done"]
+
+
+def test_old_dry_run_skips_cleared_from_state(tmp_path):
+    import json
+    from app.state import State
+    p = tmp_path / "state.json"
+    p.write_text(json.dumps({"done": {"myzone:a:i1": {"result": "skipped"},
+                                      "myzone:b:new": {"result": "uploaded i5"}}}))
+    st = State(str(p))
+    assert list(st.data["done"]) == ["myzone:b:new"]
+    assert json.loads(p.read_text())["schema"] == 2

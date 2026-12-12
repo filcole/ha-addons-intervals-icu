@@ -10,7 +10,13 @@ from pathlib import Path
 class State:
     def __init__(self, path: str):
         self.path = Path(path)
-        self.data = json.loads(self.path.read_text()) if self.path.exists() else {"done": {}}
+        self.data = json.loads(self.path.read_text()) if self.path.exists() else {"done": {}, "schema": 2}
+        if self.data.get("schema", 1) < 2:
+            # Before 0.7.1 dry runs saved their skips. Nothing has run live yet, so drop them
+            # (skips are re-checked every run anyway) and save the cleaned file.
+            self.data["done"] = {k: v for k, v in self.data["done"].items() if v.get("result") != "skipped"}
+            self.data["schema"] = 2
+            self.save()
 
     def is_done(self, key: str) -> bool:
         return key in self.data["done"]
