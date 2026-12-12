@@ -9,6 +9,7 @@ After signing in (session cookie), two calls give everything:
 """
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date
 
@@ -23,13 +24,21 @@ DISCOVERY_CLICKS = ("Activity Report", "Report", "CSV")
 
 
 def _signed_in(ctx) -> bool:
-    r = ctx.request.get(f"{BASE}/sessioncalls/movecalendar/?year=2026&month=1", max_redirects=0)
-    return r.ok and r.headers.get("content-type", "").startswith(("application/json", "text/html")) \
-        and r.text().lstrip().startswith("{")
+    """Signed in only if the move calendar comes back as JSON with a list of days."""
+    today = date.today()
+    try:
+        r = ctx.request.get(f"{BASE}/sessioncalls/movecalendar/?year={today.year}&month={today.month}",
+                            max_redirects=0)
+        return r.ok and isinstance(json.loads(r.text()).get("data"), list)
+    except Exception:
+        return False
 
 
-def sign_in(ctx, email: str, password: str) -> None:
-    if _signed_in(ctx):
+def sign_in(ctx, email: str, password: str, force: bool = False) -> None:
+    if force:
+        ctx.clear_cookies()
+        log.info("Myzone: signing in again")
+    elif _signed_in(ctx):
         return
     page = ctx.new_page()
     try:
@@ -49,12 +58,26 @@ def fetch_sessions(ctx, oldest: date, newest: date, email: str = "", password: s
                    tz: str = "Europe/London") -> list[HrSession]:
     sign_in(ctx, email, password)
     q = {"start": oldest.isoformat(), "end": newest.isoformat()}
-    csv = ctx.request.get(f"{BASE}/sessioncsv/movesbyrangecsv.php", params=q)
-    if not csv.ok:
-        raise RuntimeError(f"Myzone CSV download failed: {csv.status}")
-    sessions = myzone_csv.parse(csv.text(), tz)
+    for attempt in (1, 2):
+        csv = ctx.request.get(f"{BASE}/sessioncsv/movesbyrangecsv.php", params=q)
+        if not csv.ok:
+            raise RuntimeError(f"Myzone CSV download failed: {csv.status}")
+        text = csv.text()
+        sessions = myzone_csv.parse(text, tz)
+        moves = _moves(ctx, q)
+        listed = len(moves.get("data") or [])
+        if sessions or not (listed or _looks_wrong(text)):
+            break
+        # Myzone lists moves but the CSV has none (or isn't a CSV): the session cookie has
+        # gone stale for the CSV download. Sign in afresh and try once more.
+        log.warning("Myzone: CSV for %s..%s gave no sessions but %d moves are listed "
+                    "(%d bytes, %s, starts %r)", oldest, newest, listed, len(text),
+                    csv.headers.get("content-type", "?"), text[:40])
+        if attempt == 1:
+            sign_in(ctx, email, password, force=True)
+    else:
+        raise RuntimeError("Myzone CSV download keeps coming back empty; see the warning above")
     try:
-        moves = ctx.request.get(f"{BASE}/sessioncalls/movesbyrange/", params={**q, "act": "-1"}).json()
         types = {m.get("sStart", "")[:16].replace(" ", "T"): m.get("activityType") for m in moves.get("data") or []}
         for s in sessions:
             s.activity_type = types.get(s.source_id)
@@ -62,6 +85,20 @@ def fetch_sessions(ctx, oldest: date, newest: date, email: str = "", password: s
         log.warning("Myzone: could not read activity types (%s)", e)
     log.info("Myzone: %d sessions between %s and %s", len(sessions), oldest, newest)
     return sessions
+
+
+def _moves(ctx, q: dict) -> dict:
+    try:
+        body = ctx.request.get(f"{BASE}/sessioncalls/movesbyrange/", params={**q, "act": "-1"}).json()
+        return body if isinstance(body, dict) else {}
+    except Exception:
+        return {}
+
+
+def _looks_wrong(text: str) -> bool:
+    """Non-empty and not the Activity Report CSV (e.g. a sign-in page)."""
+    t = text.lstrip("\ufeff ").lower()
+    return bool(t) and not t.startswith("start,end")
 
 
 def parse_csv(text: str, tz: str = "Europe/London") -> list[HrSession]:

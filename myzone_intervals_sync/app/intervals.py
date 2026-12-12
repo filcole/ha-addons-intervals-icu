@@ -13,19 +13,27 @@ BASE = "https://intervals.icu/api/v1"
 log = logging.getLogger(__name__)
 
 
-def _dt(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+def _dt(value: str, local_zone: str | None = None) -> datetime:
+    """intervals.icu times: start_date is UTC ("...Z"); start_date_local has no zone."""
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        from zoneinfo import ZoneInfo
+        dt = dt.replace(tzinfo=ZoneInfo(local_zone) if local_zone else timezone.utc)
+    return dt
 
 
 def parse_activity(a: dict) -> Activity | None:
-    start = a.get("start_date") or a.get("start_date_local")
-    if not start:
+    if a.get("start_date"):
+        start = _dt(a["start_date"])
+    elif a.get("start_date_local"):  # some entries (e.g. manual ones) only have local time
+        start = _dt(a["start_date_local"], a.get("timezone") or "Europe/London")
+    else:
         return None
     source = a.get("source")
     streams = a.get("stream_types") or []
     duration = a.get("elapsed_time") or a.get("moving_time") or 0
     return Activity(
-        id=str(a["id"]), start=_dt(start), duration_s=int(duration), type=a.get("type"),
+        id=str(a["id"]), start=start, duration_s=int(duration), type=a.get("type"),
         source=source, device=a.get("device_name"),
         has_hr=bool(a.get("average_heartrate") or a.get("icu_average_hr") or "heartrate" in streams),
         has_streams=(source or "").upper() not in ("MANUAL", "STRAVA") and duration > 0,

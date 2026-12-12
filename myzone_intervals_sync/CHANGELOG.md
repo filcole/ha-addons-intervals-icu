@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.4
+- Fix: crash comparing times ("offset-naive and offset-aware") when an intervals.icu activity
+  only has a local start time; those are now read as UK time.
+- Fix: Myzone returned 0 sessions for every month. The sign-in check passed on a stale session
+  that could no longer download the CSV. The check is now stricter, and if Myzone lists moves
+  but the CSV is empty the add-on signs in afresh and retries (with a warning in the log).
+- A backfill that finds no Myzone sessions at all is not marked done, so it is retried.
+
 ## 0.8.3
 - Heart rate alignment checked against a second-by-second recording of the same belt: a Myzone
   value stamped HH:MM is the average of the minute starting then (0.4 bpm mean difference, no

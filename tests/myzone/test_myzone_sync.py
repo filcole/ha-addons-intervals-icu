@@ -439,7 +439,8 @@ def test_backfill_once_then_recent_window(tmp_path, monkeypatch):
     from app import myzone
     from app.state import State
     asked = []
-    monkeypatch.setattr(myzone, "fetch_sessions", lambda ctx, a, b, *x, **k: asked.append((a, b)) or [])
+    monkeypatch.setattr(myzone, "fetch_sessions",
+                        lambda ctx, a, b, *x, **k: asked.append((a, b)) or [sess(f"m{a}", label="Blaze")])
     cfg, st = _cfg(tmp_path), State(str(tmp_path / "state.json"))
     today = date(2026, 12, 12)
     sync.run_once(cfg, WindowIcu(), None, st, today=today)
@@ -534,3 +535,69 @@ def test_ride_with_hr_keeps_every_original_message():
     recs = [m for m in _records(out) if m.name == "record"]
     assert [r.get_value("heart_rate") for r in recs[29:32]] == [100, 100, 100]
     assert recs[60].get_value("heart_rate") == 105
+
+
+def test_activity_with_only_local_start_time_is_aware():
+    a = parse_activity({"id": "i5", "start_date_local": "2026-07-01T07:00:00", "elapsed_time": 600,
+                        "source": "MANUAL", "type": "WeightTraining"})
+    assert a.start.isoformat() == "2026-07-01T07:00:00+01:00"
+    ride = RideFile("s1", datetime(2026, 7, 1, 6, 0, tzinfo=timezone.utc), 600)
+    merge.plan([], [ride], [a])  # no naive/aware TypeError
+
+
+def test_overlap_tolerates_naive_times():
+    naive = datetime(2026, 12, 7, 18, 0)
+    assert merge.overlap_ratio(naive, naive + timedelta(minutes=10), T0, T0 + timedelta(minutes=10)) == 1.0
+
+
+class _Resp:
+    def __init__(self, text, ok=True): self._t, self.ok, self.status, self.headers = text, ok, 200, {"content-type": "text/csv"}
+    def text(self): return self._t
+    def json(self):
+        import json; return json.loads(self._t)
+
+
+CSV_ONE = ("Start,End,,,MEPs,Duration,Time in Zone,Average Effort,Average Heart Rate,Calories,Peak Heart Rate,Date\r\n"
+           "10:39 AM,11:29 AM,Rhythm (Jess),1,171,50,47,80%,140,705,167,2026-12-12\r\n\r\nTime,hr\r\n"
+           "2026-12-12 10:39,103\r\n2026-12-12 10:40,105\r\n")
+
+
+def test_myzone_stale_session_signs_in_again(monkeypatch):
+    from app import myzone
+    logins = []
+
+    class Req:
+        def __init__(self): self.fresh = False
+        def get(self, url, params=None, max_redirects=None):
+            if "movecalendar" in url: return _Resp('{"data": []}')
+            if "movesbyrange/" in url: return _Resp('{"data": [{"sStart": "2026-12-12 10:39:00", "activityType": "Indoor Cycling"}]}')
+            return _Resp(CSV_ONE if self.fresh else "")
+
+    class Ctx:
+        def __init__(self): self.request = Req()
+        def clear_cookies(self): pass
+
+    ctx = Ctx()
+    monkeypatch.setattr(myzone, "sign_in", lambda c, e, p, force=False: logins.append(force) or
+                        (setattr(c.request, "fresh", True) if force else None))
+    [s] = myzone.fetch_sessions(ctx, date(2026, 12, 1), date(2026, 12, 12))
+    assert logins == [False, True] and s.activity == "Rhythm (Jess)" and s.activity_type == "Indoor Cycling"
+
+
+def test_myzone_signed_in_needs_calendar_list():
+    from app import myzone
+
+    class Ctx:
+        def __init__(self, body): self.request = type("R", (), {"get": lambda _s, *a, **k: _Resp(body)})()
+    assert myzone._signed_in(Ctx('{"data": [{"date": "2026-12-01"}]}'))
+    assert not myzone._signed_in(Ctx('{"data": false}')) and not myzone._signed_in(Ctx("<html>"))
+
+
+def test_backfill_not_marked_done_when_myzone_empty(tmp_path, monkeypatch):
+    from app import myzone
+    from app.state import State
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [])
+    cfg = _cfg(tmp_path)
+    st = State(cfg.state_file)
+    sync.run_once(cfg, WindowIcu(), None, st, today=date(2026, 12, 12))
+    assert "backfilled_from" not in st.data

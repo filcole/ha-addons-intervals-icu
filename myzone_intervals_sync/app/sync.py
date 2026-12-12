@@ -164,6 +164,9 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
     sessions, rides, ok = [], [], True
     try:
         sessions = _myzone_sessions(cfg, ctx, oldest, today)
+        if not sessions and (today - oldest).days > 14:
+            ok = False  # weeks with nothing at all is a fetch problem, not a quiet spell
+            log.warning("Myzone returned no sessions for %s..%s; the backfill will be retried", oldest, today)
     except Exception:
         ok = False
         log.exception("Could not read Myzone; carrying on without it")

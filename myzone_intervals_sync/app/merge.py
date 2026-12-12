@@ -14,7 +14,7 @@ Rules agreed with Phil:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .model import Activity, HrSession, RideFile
 
@@ -23,7 +23,12 @@ MIN_GAP_MINUTES = 15  # belt-on time outside every matched activity that becomes
 MIN_GAP_SAMPLES = 10
 
 
+def _aware(d: datetime) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
 def overlap_ratio(a_start: datetime, a_end: datetime, b_start: datetime, b_end: datetime) -> float:
+    a_start, a_end, b_start, b_end = map(_aware, (a_start, a_end, b_start, b_end))
     inter = (min(a_end, b_end) - max(a_start, b_start)).total_seconds()
     shorter = min((a_end - a_start).total_seconds(), (b_end - b_start).total_seconds())
     if inter <= 0 or shorter <= 0:
