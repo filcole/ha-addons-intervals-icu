@@ -189,6 +189,10 @@ def split(
             chosen.append(c)
     chosen.sort(key=lambda c: c.start)
     named = [c for c in chosen if title_score(title, c) > 0]
+    # Splitting needs two different parts of the title to name classes; one part such as
+    # "BodyPump (Yuliya)" can score on two classes (name and instructor) but is one workout.
+    if len({part_for(title, c) for c in named}) < 2:
+        named = named[:1]
     generic = not any(title_score(title, c) > 0 for c in classes) and _is_generic(title)
     if len(chosen) <= 1 or not (len(named) >= 2 or generic):
         # One class, or a title that names a single thing: keep the session whole.
