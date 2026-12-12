@@ -126,6 +126,25 @@ def title_score(title: str, c: ClassSlot) -> float:
     return score
 
 
+PARTS = re.compile(r"\s*(?:,|\+|&|/|;|\bthen\b|\bplus\b|\band\b)\s*", re.I)
+
+
+def title_parts(title: str) -> list[str]:
+    """ "Cyclone (Kelly), BodyPump (Yuliya)" -> ["Cyclone (Kelly)", "BodyPump (Yuliya)"]."""
+    return [p.strip() for p in PARTS.split(title or "") if p and p.strip()]
+
+
+def part_for(title: str, c: ClassSlot) -> str | None:
+    """The part of a multi-class Myzone title that names this class, if any. A part that only
+    repeats the class name ("Cyclone") gives way to the timetable label, which adds the instructor."""
+    scored = [(title_score(p, c), p) for p in title_parts(title)]
+    scored = [x for x in scored if x[0] > 0]
+    if not scored:
+        return None
+    part = max(scored, key=lambda x: x[0])[1]
+    return part if _words(part) - _words(c.name) else c.label
+
+
 GENERIC = {"move", "workout", "session", "class", "classes", "gym", "exercise", "training"}
 
 
@@ -143,6 +162,10 @@ def split(start: datetime, end: datetime, title: str, classes: list[ClassSlot]) 
     Segment boundaries are the class start times; the first starts at the session start and
     the last runs to the session end.
     """
+    # A past day's classes are only guessed from another week, so they only count when the
+    # Myzone title names them (stops "PT - Tom" turning into whatever class was on that slot).
+    classes = [c for c in classes if not c.estimated or title_score(title, c) > 0]
+
     def inside(c):
         return (min(end, c.end) - max(start, c.start)).total_seconds() / 60
 

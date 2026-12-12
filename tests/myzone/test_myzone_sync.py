@@ -320,3 +320,37 @@ def test_generic_title_split_by_timetable_alone():
     t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
     out = merge.plan([sess(start=t0, mins=100, label="Evening Move")], [], [], _tt())
     assert [a.session.activity for a in out] == ["CYCLONE (Sam)", "Blaze (Demi)"]
+
+
+def test_belt_left_on_remainder_after_stages_ride_becomes_own_workout():
+    t0 = datetime(2026, 12, 10, 17, 58, tzinfo=timezone.utc)
+    s = sess(start=t0, mins=100, label="Hyroxness + GymUno, Cyclone (Kelly), Blaze (Demi)")
+    ride = Activity("i20", datetime(2026, 12, 10, 18, 0, tzinfo=timezone.utc), 45 * 60, "Ride",
+                    "UPLOAD", None, False, True, "Cyclone")
+    out = merge.plan([s], [], [ride], _tt())
+    assert [(a.kind, a.activity.id if a.activity else None) for a in out] == [
+        ("add_hr", "i20"), ("upload_hr_only", None)]
+    rest = out[1].session
+    assert rest.activity == "Blaze (Demi)" and rest.activity_type == "HIIT"
+    assert rest.start.hour == 18 and rest.start.minute == 45 and rest.end == s.end
+    assert len({sync._key(a) for a in out}) == 2
+
+
+def test_short_gaps_between_activities_are_ignored():
+    s = sess(mins=60)
+    a1 = act("i30", T0 + timedelta(minutes=2), 50, source="UPLOAD", has_hr=False)
+    out = merge.plan([s], [], [a1])
+    assert kinds(out) == ["add_hr"]
+
+
+def test_estimated_timetable_needs_title_to_name_class():
+    from app.timetable import Timetable
+    t = Timetable({"2026-12-10": _tt().cache["2026-12-10"]}, tz="UTC")
+    t0 = datetime(2026, 12, 3, 18, 50, tzinfo=timezone.utc)  # a week earlier: estimated
+    [a] = merge.plan([sess(start=t0, mins=45, label="PT - Tom")], [], [], t)
+    assert a.session.activity == "PT - Tom" and not a.session.activity_type
+    assert "timetable" not in a.reason
+    [b] = merge.plan([sess("m2", start=t0, mins=45, label="Workout")], [], [], t)
+    assert b.session.activity == "Workout" and "timetable" not in b.reason
+    [c] = merge.plan([sess("m3", start=t0, mins=45, label="Blaze")], [], [], t)
+    assert c.session.activity_type == "HIIT" and "estimated" in c.reason

@@ -19,6 +19,8 @@ from datetime import datetime
 from .model import Activity, HrSession, RideFile
 
 MIN_OVERLAP = 0.5  # share of the shorter of the two that must overlap to count as a match
+MIN_GAP_MINUTES = 15  # belt-on time outside every matched activity that becomes its own workout
+MIN_GAP_SAMPLES = 10
 
 
 def overlap_ratio(a_start: datetime, a_end: datetime, b_start: datetime, b_end: datetime) -> float:
@@ -77,31 +79,54 @@ def _for_activity(s: HrSession, act: Activity, ride: RideFile | None) -> Action:
     return Action("skip", f"{act.source or 'existing'} activity has no data streams to add HR to", s, act)
 
 
-def _myzone_only(s: HrSession, timetable) -> list[Action]:
+def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this session") -> list[Action]:
     """Upload a session only Myzone has; split it per class when the timetable shows the belt
     stayed on across back-to-back classes. The Myzone title wins for naming when it fits."""
     if timetable is None:
-        return [Action("upload_hr_only", "only Myzone has this session", s)]
+        return [Action("upload_hr_only", why, s)]
     from . import timetable as tt
     segs = tt.split(s.start, s.end, s.activity, timetable.classes_on(s.start.date()))
     if len(segs) == 1:
         c = segs[0][2]
-        if c and tt.title_score(s.activity, c) <= 0 and not s.activity.strip():
-            s.activity = c.label
-        if c and not s.activity_type:
-            s.activity_type = c.class_type or c.name
+        if c:
+            part = tt.part_for(s.activity, c)
+            if part:
+                s.activity = part
+            elif tt._is_generic(s.activity) and not c.estimated:
+                s.activity = c.label
+            if not s.activity_type:
+                s.activity_type = c.class_type or c.name
         note = f"; timetable: {c.label}{' (estimated)' if c and c.estimated else ''}" if c else ""
-        return [Action("upload_hr_only", "only Myzone has this session" + note, s)]
+        return [Action("upload_hr_only", why + note, s)]
     out = []
     for start, end, c in segs:
         part = clip(s, start, end)
-        part.source_id = f"{s.source_id}@{start:%H%M}"
-        named = tt.title_score(s.activity, c) > 0 and len([1 for _, _, o in segs if tt.title_score(s.activity, o) > 0]) == 1
-        part.activity = s.activity if named else c.label
+        part.activity = tt.part_for(s.activity, c) or c.label
         part.activity_type = c.class_type or c.name
         est = " (estimated timetable)" if c.estimated else ""
-        out.append(Action("upload_hr_only", f"only Myzone has this; split by timetable into {len(segs)} classes{est}", part))
+        out.append(Action("upload_hr_only", f"{why}; split by timetable into {len(segs)} classes{est}", part))
     return out
+
+
+def gaps(start: datetime, end: datetime, covered: list[tuple[datetime, datetime]]):
+    """Parts of [start, end) outside every covered window."""
+    out, cur = [], start
+    for a, b in sorted(covered):
+        if a > cur:
+            out.append((cur, min(a, end)))
+        cur = max(cur, b)
+    if cur < end:
+        out.append((cur, end))
+    return [(a, b) for a, b in out if b > a]
+
+
+def _leftover_title(title: str, names: list[str]) -> str:
+    """Drop the title parts that name an activity already matched; the rest names the gap."""
+    from . import timetable as tt
+    taken = set().union(*[tt._words(n) for n in names if n]) if names else set()
+    parts = tt.title_parts(title)
+    rest = [p for p in parts if not (tt._words(p) & taken)]
+    return ", ".join(rest) if rest and len(rest) < len(parts) else title
 
 
 def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity],
@@ -128,6 +153,18 @@ def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Acti
             if ride.source_id not in used_rides:
                 used_rides.add(ride.source_id)
                 actions.append(Action("upload_ride", "not in intervals.icu; Stages FIT + Myzone HR", s, None, ride))
+        # Belt left on before/after/between the matched activities: those minutes are another
+        # class or workout nobody else recorded, so they become their own HR-only workouts.
+        covered = [(i.start, i.end) for i in [*acts, *sess_rides]]
+        title = _leftover_title(s.activity, [a.name for a in acts])
+        for a, b in gaps(s.start, s.end, covered):
+            if (b - a).total_seconds() < MIN_GAP_MINUTES * 60:
+                continue
+            part = clip(s, a, b)
+            if len(part.hr) < MIN_GAP_SAMPLES:
+                continue
+            part.activity = title
+            actions.extend(_myzone_only(part, timetable, "Myzone time outside the matched activities"))
 
     for r in rides:
         if r.source_id in used_rides:

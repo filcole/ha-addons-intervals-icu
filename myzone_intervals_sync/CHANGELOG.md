@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+- Belt left on: minutes of a Myzone session outside the activities it matched (15+ min) become
+  their own HR-only workouts, named from the leftover parts of the Myzone title, then the
+  timetable. E.g. "Cyclone (Kelly), BodyPump (Yuliya)": HR onto the Cyclone ride, plus a new
+  "BodyPump (Yuliya)" workout for the rest.
+- Estimated (past-day) timetable classes are only used when the Myzone title names them, so
+  "PT - Tom", "Workout" or "Hyrox ish" are no longer named after an unrelated class.
+- Multi-class titles split on "," "+" "&" "/" "and" "then"; each split part takes its own
+  piece of the title.
+
 ## 0.6.1
 - Logging now goes to stdout like the TrainerRoad add-on, so INFO lines (version, progress,
   WOULD/SKIP plan) show in the Home Assistant log. A startup line is printed before anything else.
