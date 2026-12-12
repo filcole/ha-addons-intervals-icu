@@ -401,7 +401,7 @@ def test_belt_left_on_remainder_after_stages_ride_becomes_own_workout():
 
 def test_short_gaps_between_activities_are_ignored():
     s = sess(mins=60)
-    a1 = act("i30", T0 + timedelta(minutes=2), 50, source="UPLOAD", has_hr=False)
+    a1 = act("i30", T0 + timedelta(minutes=2), 53, source="UPLOAD", has_hr=False)
     out = merge.plan([s], [], [a1])
     assert kinds(out) == ["add_hr"]
 
@@ -843,3 +843,146 @@ def test_leftover_parts_match_by_type_and_name():
         "BodyPump (Yuliya)"
     ]
     assert merge._leftover_parts("Cyclone (Kelly), Blaze (Demi)", [], rides=1) == ["Blaze (Demi)"]
+
+
+def test_gap_judged_against_z2():
+    # parkrun matched; then 8 minutes rowing hard, then 20 minutes standing around
+    t0 = datetime(2026, 1, 3, 9, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(30, 150), (8, 135), (20, 95)], "Parkrun")
+    run = Activity("i1", t0, 30 * 60, "Run", "COROS", None, True, True, "Parkrun")
+    out = merge.plan([s], [], [run], z2=128)
+    [kept] = [a for a in out if a.kind == "upload_hr_only"]
+    assert "8 of 28 min at 128+ bpm (Z2)" in kept.reason
+    out = merge.plan([s], [], [run], z2=140)
+    assert not [a for a in out if a.kind == "upload_hr_only"]
+    assert any("not a workout" in a.reason and "(Z2)" in a.reason for a in out)
+
+
+def test_named_short_row_after_run_is_its_own_workout():
+    t0 = datetime(2026, 1, 3, 9, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(30, 150), (8, 160)], "Parkrun, 2K row")
+    run = Activity("i1", t0, 30 * 60, "Run", "COROS", None, True, True, "Parkrun")
+    [_, row] = merge.plan([s], [], [run], z2=128)
+    assert row.kind == "upload_hr_only" and row.session.activity == "2K row" and row.session.duration_s == 480
+
+
+def test_z2_floor_from_sport_settings():
+    from app.intervals import Intervals
+
+    class Http:
+        def get(self, url, **k):
+            body = {
+                "sportSettings": [
+                    {"types": ["Ride", "VirtualRide"], "hr_zones": [130, 150, 170]},
+                    {"types": ["Run"], "hr_zones": [127, 147, 160]},
+                ]
+            }
+            return type("R", (), {"status_code": 200, "json": lambda _s: body, "raise_for_status": lambda _s: None})()
+
+    icu = Intervals("i1", "k")
+    icu.http = Http()
+    assert icu.z2_floor() == 128
+
+
+def _tt_jan():
+    from app.timetable import Timetable
+
+    # an upcoming Thursday, so 8 Jan uses it as an estimate
+    day = {
+        "2026-12-10": [
+            {
+                "start": "18:00",
+                "minutes": 45,
+                "name": "Total Body Workout",
+                "instructors": ["Yuliya K"],
+                "type": "Strength",
+            },
+            {
+                "start": "19:30",
+                "minutes": 60,
+                "name": "BODYPUMP",
+                "instructors": ["Yuliya K"],
+                "type": "Strength & Conditioning",
+            },
+        ]
+    }
+    return Timetable(day, tz="UTC")
+
+
+def test_leftover_parts_named_in_title_order():
+    t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
+    s = _hr_session(
+        "m",
+        t0,
+        [(90, 150), (4, 90), (66, 130), (34, 140)],
+        "Hyroxness (Gary), BodyPump (Yuliya), Wattbike Trainerroad 30m Endurance",
+    )
+    wattbike = Activity(
+        "i9", t0 + timedelta(minutes=160), 34 * 60, "VirtualRide", "UPLOAD", None, True, True, "Endurance"
+    )
+    out = merge.plan([s], [], [wattbike], _tt_jan(), z2=120)
+    new = [a for a in out if a.kind == "upload_hr_only"]
+    assert [a.session.activity for a in new] == ["Hyroxness (Gary)", "BodyPump (Yuliya)"]
+    assert [fitwriter.icu_label(*fitwriter.sport_for_session(a.session)) for a in new] == [
+        "Crossfit",
+        "WeightTraining",
+    ]
+    hy, bp = new
+    assert hy.session.start == t0 and bp.session.start == datetime(2026, 1, 8, 19, 30, tzinfo=UTC)
+    assert bp.session.end == wattbike.start  # never overlaps the Wattbike ride
+    assert "estimated" in bp.reason
+
+
+def test_leftover_parts_split_at_hr_dip_without_timetable():
+    t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
+    s = _hr_session("m", t0, [(40, 150), (5, 85), (45, 130), (30, 140)], "Hyrox, Kettlebells, Wattbike")
+    wattbike = Activity("i9", t0 + timedelta(minutes=90), 30 * 60, "VirtualRide", "UPLOAD", None, True, True, "Ride")
+    new = [a for a in merge.plan([s], [], [wattbike]) if a.kind == "upload_hr_only"]
+    assert [a.session.activity for a in new] == ["Hyrox", "Kettlebells"]
+    dip = new[1].session.start
+    assert t0 + timedelta(minutes=40) <= dip <= t0 + timedelta(minutes=45)
+
+
+def test_gaps_on_either_side_take_their_own_parts():
+    t0 = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(45, 130), (30, 110), (45, 90)], "Rhythm (Jess), Split squats, Yoga (Sarah)")
+    hevy = Activity(
+        "i3", t0 + timedelta(minutes=45), 30 * 60, "WeightTraining", "MANUAL", None, False, False, "Split squats"
+    )
+    new = [a for a in merge.plan([s], [], [hevy]) if a.kind == "upload_hr_only"]
+    assert [(a.session.activity, a.session.start.hour, a.session.start.minute) for a in new] == [
+        ("Rhythm (Jess)", 10, 0),
+        ("Yoga (Sarah)", 11, 15),
+    ]
+
+
+def test_one_title_part_never_splits_into_two_classes():
+    t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
+    out = merge.plan([_hr_session("m", t0, [(150, 130)], "BodyPump (Yuliya)")], [], [], _tt_jan())
+    assert [a.session.activity for a in out] == ["BodyPump (Yuliya)"]
+
+
+def test_hyrox_new_workout_is_crossfit_with_tag():
+    icu = FakeIcu()
+    a = merge.Action("upload_hr_only", "", sess(label="Hyroxness (Gary)"))
+    assert "type Crossfit, tags Hyrox" in a.describe()
+    sync.apply(icu, None, a)
+    assert icu.calls[-1] == ("update", "i99", {"name": "Hyroxness (Gary)", "tags": ["Hyrox"], "type": "Crossfit"})
+
+
+def test_existing_activity_gets_hyrox_tag_only_when_title_says_so():
+    t0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(60, 150)], "Hyrox sim")
+    coros = Activity("i7", t0, 60 * 60, "Workout", "COROS", None, True, True, "Evening Workout")
+    coros.tags = ["gym"]
+    out = merge.plan([s], [], [coros])
+    [tag] = [a for a in out if a.kind == "add_tag"]
+    assert tag.tags == ["Hyrox"] and 'name "Evening Workout" and type Workout unchanged' in tag.describe()
+    icu = FakeIcu()
+    sync.apply(icu, None, tag)
+    assert icu.calls == [("update", "i7", {"tags": ["Hyrox", "gym"]})]
+    assert sync._key(tag) == "tag:i7:Hyrox"
+    coros.tags = ["Hyrox"]  # already tagged: nothing to do
+    assert not [a for a in merge.plan([s], [], [coros]) if a.kind == "add_tag"]
+    plain = _hr_session("m2", t0, [(60, 150)], "Circuits")
+    assert not [a for a in merge.plan([plain], [], [coros]) if a.kind == "add_tag"]

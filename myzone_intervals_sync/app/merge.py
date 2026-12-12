@@ -14,15 +14,16 @@ Rules agreed with Phil:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .fitwriter import tags_for
 from .model import Activity, HrSession, RideFile
 
 MIN_OVERLAP = 0.5  # share of the shorter of the two that must overlap to count as a match
-MIN_GAP_MINUTES = 15  # belt-on time outside every matched activity that becomes its own workout
-MIN_GAP_SAMPLES = 10
+MIN_GAP_MINUTES = 7  # belt-on time outside the matched activities worth a look (a 2K row is ~8 min)
+MIN_GAP_SAMPLES = 5
 
 
 def _aware(d: datetime) -> datetime:
@@ -46,12 +47,15 @@ def best_match(start: datetime, end: datetime, items: list, min_overlap: float =
 
 @dataclass
 class Action:
-    kind: str  # add_hr | add_hr_manual | upload_ride | upload_hr_only | skip
+    kind: str  # add_hr | add_hr_manual | upload_ride | upload_hr_only | add_tag | skip
     reason: str
     session: HrSession | None = None
     activity: Activity | None = None
     ride: RideFile | None = None
-    created_id: str | None = None  # set by sync.apply when a new intervals.icu activity is made
+    created_id: str | None = None
+    tags: list[str] = field(
+        default_factory=list
+    )  # for add_tag  # set by sync.apply when a new intervals.icu activity is made
 
     def changes(self) -> str:
         """What the name and type end up as in intervals.icu."""
@@ -61,8 +65,13 @@ class Action:
             return ""
         if self.kind == "upload_hr_only":
             assert self.session is not None
-            return f'new: name "{self.session.activity}", type {icu_label(*sport_for_session(self.session))}'
+            tags = tags_for(self.session.activity)
+            extra = f", tags {', '.join(tags)}" if tags else ""
+            return f'new: name "{self.session.activity}", type {icu_label(*sport_for_session(self.session))}{extra}'
         a = self.activity
+        if self.kind == "add_tag" and a:
+            return f'tags {", ".join(self.tags)} added; name "{a.name or "?"}" and type {a.type or "?"} unchanged'
+
         if a:
             return f'name "{a.name or "?"}" and type {a.type or "?"} unchanged'
         return "new: Stages ride, name and type from the Stages FIT"
@@ -181,23 +190,107 @@ def _part_kind(part: str) -> str | None:
     return _kind(icu_type(*sport_for(part)))
 
 
-def _leftover_parts(title: str, acts: list[Activity], rides: int = 0) -> list[str]:
-    """Title parts not accounted for by the matched activities. A part is accounted for when it
-    shares a word with an activity's name, or is the same kind of workout as one (a "Southsea
-    Parkrun" part and a Coros run; a "Wattbike ..." part and a TrainerRoad ride)."""
+def _title_layout(title: str, acts: list[Activity], rides: list[RideFile] | None = None):
+    """Split the Myzone title into parts and match parts to the matched activities. A part is
+    accounted for when it shares a word with an activity's name, or is the same kind of workout
+    (a "Southsea Parkrun" part and a Coros run; a "Wattbike ..." part and a TrainerRoad ride).
+    Returns (parts, {part index: (start, end)}, {part index: intervals.icu activity})."""
     from . import timetable as tt
 
     parts = tt.title_parts(title)
-    pool = [(tt._words(a.name or ""), _kind(a.type)) for a in acts] + [(set(), "Ride")] * rides
-    rest = []
-    for p in parts:
+    pool: list[tuple[set[str], str | None, datetime, datetime, Activity | None]] = [
+        (tt._words(a.name or ""), _kind(a.type), a.start, a.end, a) for a in acts
+    ] + [(set(), "Ride", r.start, r.end, None) for r in rides or []]
+    matched: dict[int, tuple[datetime, datetime]] = {}
+    owners: dict[int, Activity] = {}
+    for i, p in enumerate(parts):
         words, kind = tt._words(p), _part_kind(p)
-        hit = next((i for i, (w, k) in enumerate(pool) if (words & w) or (kind and kind == k)), None)
-        if hit is None:
-            rest.append(p)
-        else:
-            pool.pop(hit)  # each activity accounts for one part
-    return rest
+        hit = next((j for j, (w, k, *_) in enumerate(pool) if (words & w) or (kind and kind == k)), None)
+        if hit is not None:
+            _, _, a, b, obj = pool.pop(hit)  # each activity accounts for one part
+            matched[i] = (a, b)
+            if obj is not None:
+                owners[i] = obj
+    free = [i for i in range(len(parts)) if i not in matched]
+    if len(free) == 1 and len(pool) == 1:
+        # One part and one activity left over: they must be the same thing.
+        _, _, a, b, obj = pool.pop()
+        matched[free[0]] = (a, b)
+        if obj is not None:
+            owners[free[0]] = obj
+    return parts, matched, owners
+
+
+def _leftover_parts(title: str, acts: list[Activity], rides: int = 0) -> list[str]:
+    """Title parts not accounted for by the matched activities."""
+    fake = [RideFile("r", datetime.min.replace(tzinfo=UTC), 0) for _ in range(rides)]
+    parts, matched, _ = _title_layout(title, acts, fake)
+    return [p for i, p in enumerate(parts) if i not in matched]
+
+
+def _parts_for_gap(a: datetime, b: datetime, parts: list[str], matched: dict, used: set[int]) -> list[int]:
+    """Unmatched title parts that belong to the gap [a, b): those written between the activity
+    before the gap and the one after it (titles list things in the order they were done)."""
+    slack = timedelta(minutes=2)
+    before = [i for i, (_, e) in matched.items() if e <= a + slack]
+    after = [i for i, (st, _) in matched.items() if st >= b - slack]
+    lo = max(before) if before else -1
+    hi = min(after) if after else len(parts)
+    free = [i for i in range(len(parts)) if i not in matched and i not in used]
+    if lo < hi:
+        return [i for i in free if lo < i < hi]
+    return free  # title not in time order: fall back to whatever is left
+
+
+def _hr_dip(s: HrSession, lo: datetime, hi: datetime) -> datetime:
+    """Lowest 3-minute average HR between lo and hi: the likely changeover between two workouts."""
+    base = s.start
+    pts = [(base + timedelta(seconds=t), b) for t, b in s.hr if lo <= base + timedelta(seconds=t) <= hi]
+    if len(pts) < 3:
+        return lo + (hi - lo) / 2
+    best = min(range(1, len(pts) - 1), key=lambda i: sum(b for _, b in pts[i - 1 : i + 2]))
+    return pts[best][0]
+
+
+def _split_by_parts(s: HrSession, names: list[str], timetable) -> list[Action]:
+    """One workout per title part, in title order. Changeovers come from a timetable class that
+    the part names (estimated ones too, since the title names it), else from a dip in HR."""
+    from . import timetable as tt
+
+    classes = timetable.classes_on(s.start.date()) if timetable else []
+    margin = timedelta(minutes=MIN_GAP_MINUTES)
+    found: list = [None] * len(names)
+    for i, name in enumerate(names):
+        cands = [c for c in classes if tt.title_score(name, c) > 0 and s.start - margin <= c.start < s.end]
+        if cands:
+            found[i] = max(cands, key=lambda c: tt.title_score(name, c))
+    bounds: list[datetime | None] = [None] * (len(names) - 1)
+    for i in range(1, len(names)):
+        c = found[i]
+        if c and s.start + margin <= c.start <= s.end - margin:
+            bounds[i - 1] = c.start
+    for i, bd in enumerate(bounds):
+        if bd is None:
+            before = bounds[i - 1] if i else None
+            prev: datetime = before if before is not None else s.start + margin
+            nxt: datetime = next((x for x in bounds[i + 1 :] if x is not None), s.end - margin)
+            bounds[i] = _hr_dip(s, prev, nxt) if prev < nxt else prev + (nxt - prev) / 2
+    edges = [s.start, *[bd for bd in bounds if bd is not None], s.end]
+    out = []
+    for i, name in enumerate(names):
+        seg = clip(s, edges[i], edges[i + 1])
+        seg.activity = name
+        c = found[i]
+        seg.activity_type = (c.class_type or c.name) if c else None
+        how = f"timetable: {c.label}{' (estimated)' if c.estimated else ''}" if c else "changeover at HR dip"
+        out.append(
+            Action(
+                "upload_hr_only",
+                f"Myzone time outside the matched activities; part {i + 1} of {len(names)} of the title ({how})",
+                seg,
+            )
+        )
+    return out
 
 
 def _hr_stats(hr: list[tuple[int, int]]) -> tuple[int, float]:
@@ -208,20 +301,29 @@ def _hr_stats(hr: list[tuple[int, int]]) -> tuple[int, float]:
     return (vals[len(vals) // 2] if vals else 0), _spacing(hr)
 
 
-def looks_like_workout(part: HrSession, reference: list[int]) -> tuple[bool, str]:
+def looks_like_workout(part: HrSession, reference: list[int], z2: int | None = None) -> tuple[bool, str]:
     """Is this stretch of belt-on time a workout, or arriving early, standing around or
-    travelling between activities? A workout keeps the HR up: at least MIN_GAP_MINUTES at or
-    above 80% of the median HR of the activities either side (and never below 100 bpm)."""
-    ref = sorted(reference)
-    ref_median = ref[len(ref) // 2] if ref else 0
-    threshold = max(100, round(0.8 * ref_median))
+    travelling between activities? A workout keeps the HR in Phil's intervals.icu Z2 or above
+    (z2 = the bottom of Z2) for at least MIN_GAP_MINUTES. Without zones, 80% of the median HR
+    of the matched activities (never below 100 bpm) stands in for Z2."""
+    if z2:
+        threshold, basis = z2, "Z2"
+    else:
+        ref = sorted(reference)
+        threshold, basis = max(100, round(0.8 * (ref[len(ref) // 2] if ref else 0))), "fallback"
     median, step = _hr_stats(part.hr)
     minutes_up = sum(1 for _, b in part.hr if b >= threshold) * step / 60
-    stats = f"median HR {median}, {minutes_up:.0f} of {part.duration_s // 60} min at {threshold}+ bpm"
+    stats = f"median HR {median}, {minutes_up:.0f} of {part.duration_s // 60} min at {threshold}+ bpm ({basis})"
     return minutes_up >= MIN_GAP_MINUTES, stats
 
 
-def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity], timetable=None) -> list[Action]:
+def plan(
+    sessions: list[HrSession],
+    rides: list[RideFile],
+    activities: list[Activity],
+    timetable=None,
+    z2: int | None = None,
+) -> list[Action]:
     actions: list[Action] = []
     used_rides: set[str] = set()
 
@@ -247,7 +349,14 @@ def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Acti
         # Belt left on before/after/between the matched activities: those minutes are another
         # class or workout nobody else recorded, so they become their own HR-only workouts.
         covered = [(i.start, i.end) for i in [*acts, *sess_rides]]
-        rest = _leftover_parts(s.activity, acts, len(sess_rides))
+        parts, matched, owners = _title_layout(s.activity, acts, sess_rides)
+        # Tags from Phil's own title words (e.g. Hyrox) go onto the activity that part matched;
+        # its name and type stay as they are.
+        for i, act in owners.items():
+            new_tags = [tg for tg in tags_for(parts[i]) if tg not in act.tags]
+            if new_tags:
+                actions.append(Action("add_tag", f"Myzone title says {parts[i]!r}", s, act, tags=new_tags))
+        used: set[int] = set()
         reference = [b for w0, w1 in covered for _, b in clip(s, w0, w1).hr]
         for a, b in gaps(s.start, s.end, covered):
             if (b - a).total_seconds() < MIN_GAP_MINUTES * 60:
@@ -255,14 +364,21 @@ def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Acti
             part = clip(s, a, b)
             if len(part.hr) < MIN_GAP_SAMPLES:
                 continue
-            if rest:
-                # The title names something besides the matched activities: that's this gap.
-                part.activity = ", ".join(rest)
-                actions.extend(_myzone_only(part, timetable, "Myzone time outside the matched activities"))
+            mine = _parts_for_gap(a, b, parts, matched, used)
+            if mine:
+                # The title names something besides the matched activities: that's this gap,
+                # one workout per part, in the order they're written.
+                used.update(mine)
+                names = [parts[i] for i in mine]
+                if len(names) == 1:
+                    part.activity = names[0]
+                    actions.extend(_myzone_only(part, timetable, "Myzone time outside the matched activities"))
+                else:
+                    actions.extend(_split_by_parts(part, names, timetable))
                 continue
             # Every part of the title is already an activity, so this is probably arriving
             # early, waiting or travelling between them. Only keep it if the HR says workout.
-            ok, stats = looks_like_workout(part, reference)
+            ok, stats = looks_like_workout(part, reference, z2)
             if not ok:
                 part.activity = f"{s.activity} (between activities)"
                 actions.append(Action("skip", f"belt-on time outside the activities, not a workout: {stats}", part))

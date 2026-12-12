@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.9
+- Belt-on time between activities counts as a workout when the HR is at or above the bottom of
+  your intervals.icu HR Z2 for 7+ minutes (zones read from your sport settings, Run first).
+  The 80%-of-median rule is only a fallback if zones can't be read.
+- Leftover time is considered from 7 minutes (was 15), so a short piece like a 2K row (~8 min)
+  is kept.
+- Leftover time takes the unmatched title parts in the order they're written, one workout per
+  part, and only the parts written between the activities either side of it. E.g. "Hyroxness
+  (Gary), BodyPump (Yuliya), Wattbike ..." with the Wattbike ride in intervals.icu gives a
+  Hyroxness workout then a BodyPump one (was: BodyPump twice). Changeovers come from a timetable
+  class the part names, else from the lowest dip in HR.
+- One title part (e.g. "BodyPump (Yuliya)") is never split across two timetable classes.
+- Hyrox sessions are typed Crossfit and tagged "Hyrox". An existing activity is only tagged
+  (never renamed or retyped) when your Myzone title part for it says Hyrox.
+- A single unmatched title part and a single unmatched activity are paired up.
+
 ## 0.8.8
 - Belt-on time outside the matched activities is only made into a new workout when it is one.
   If the Myzone title names something besides the matched activities, that part names the gap.

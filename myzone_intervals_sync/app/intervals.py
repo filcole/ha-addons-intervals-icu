@@ -44,6 +44,7 @@ def parse_activity(a: dict) -> Activity | None:
         has_hr=bool(a.get("average_heartrate") or a.get("icu_average_hr") or "heartrate" in streams),
         has_streams=(source or "").upper() not in ("MANUAL", "STRAVA") and duration > 0,
         name=a.get("name"),
+        tags=list(a.get("tags") or []),
         description=a.get("description"),
     )
 
@@ -59,6 +60,14 @@ class Intervals:
             log.error("intervals.icu %s %s -> %s %s", r.request.method, r.url, r.status_code, r.text[:300])
         r.raise_for_status()
         return r
+
+    def z2_floor(self) -> int | None:
+        """Bottom of heart-rate Z2 from the athlete's intervals.icu sport settings: Z1's upper
+        bound + 1. Uses the first sport that has HR zones (Run before Ride if both do)."""
+        r = self._check(self.http.get(f"{BASE}/athlete/{self.athlete_id}"))
+        settings = [s for s in r.json().get("sportSettings") or [] if s.get("hr_zones")]
+        settings.sort(key=lambda s: 0 if "Run" in (s.get("types") or []) else 1)
+        return int(settings[0]["hr_zones"][0]) + 1 if settings else None
 
     def activities(self, oldest: date, newest: date) -> list[Activity]:
         r = self._check(

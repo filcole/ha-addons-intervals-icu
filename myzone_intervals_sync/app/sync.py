@@ -25,6 +25,8 @@ RENAME_WINDOW = timedelta(hours=48)
 
 
 def _key(a: Action) -> str:
+    if a.kind == "add_tag" and a.activity:
+        return f"tag:{a.activity.id}:{','.join(a.tags)}"
     target = a.activity.id if a.activity else (f"stages-{a.ride.source_id}" if a.ride else "new")
     if a.session:
         return f"myzone:{a.session.source_id}:{target}"
@@ -88,11 +90,19 @@ def apply(icu: Intervals, ctx, a: Action) -> str:
         made = icu.upload(f"myzone-{s.source_id}.fit", fit, name=s.activity, external_id=f"myzone-{s.source_id}")
         new_id = made.get("id") or (made.get("activities") or [{}])[0].get("id")
         if new_id:
-            icu.update(new_id, name=s.activity, **fitwriter.icu_fields(*fitwriter.sport_for_session(s)))
+            icu.update(
+                new_id,
+                name=s.activity,
+                tags=fitwriter.tags_for(s.activity),
+                **fitwriter.icu_fields(*fitwriter.sport_for_session(s)),
+            )
             a.created_id = str(new_id)
         return f"uploaded {new_id or made}"
     if a.kind == "upload_ride":
         return upload_ride(icu, ctx, a)
+    if a.kind == "add_tag" and a.activity:
+        icu.update(a.activity.id, tags=sorted({*a.activity.tags, *a.tags}))
+        return f"tagged {a.activity.id} {', '.join(a.tags)}"
     return "skipped"
 
 
@@ -227,7 +237,13 @@ def run_once(
         tt = Timetable.load(Path(cfg.data_dir) / "timetable.json", cfg.club_id)
     uploaded = {_base(k) for k, v in state.data["done"].items() if k.endswith(":new") and v.get("result") != "skipped"}
     actions = []
-    for a in merge.plan(sessions, rides, activities, tt):
+    z2 = None
+    try:
+        z2 = icu.z2_floor()
+        log.info("HR Z2 starts at %s bpm (intervals.icu zones)", z2)
+    except Exception as e:
+        log.warning("Could not read HR zones from intervals.icu (%s); using a fallback threshold", e)
+    for a in merge.plan(sessions, rides, activities, tt, z2):
         if a.kind == "upload_hr_only" and _follow_rename(cfg, icu, state, a, now):
             continue
         if state.is_done(_key(a)):

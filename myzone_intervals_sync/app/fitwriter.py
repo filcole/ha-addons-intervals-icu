@@ -34,6 +34,7 @@ SPORTS = [
     ("spirit", Sport.TRAINING, SubSport.YOGA),
     ("holistic", Sport.TRAINING, SubSport.YOGA),
     ("ign1te", Sport.HIIT, SubSport.HIIT),
+    ("hyrox", Sport.TRAINING, SubSport.CARDIO_TRAINING),  # Phil: Hyrox is Crossfit
     ("total body", Sport.HIIT, SubSport.HIIT),
     ("strength", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("cyclone", Sport.CYCLING, SubSport.INDOOR_CYCLING),
@@ -194,6 +195,7 @@ ICU_TYPES = {
     (Sport.CYCLING, SubSport.INDOOR_CYCLING): "Ride",  # plus trainer=true: intervals.icu's indoor ride
     (Sport.CYCLING, None): "Ride",
     (Sport.TRAINING, SubSport.YOGA): "Yoga",
+    (Sport.TRAINING, SubSport.CARDIO_TRAINING): "Crossfit",
     (Sport.TRAINING, SubSport.PILATES): "Pilates",
     (Sport.TRAINING, SubSport.STRENGTH_TRAINING): "WeightTraining",
     (Sport.HIIT, None): "HighIntensityIntervalTraining",
@@ -202,6 +204,15 @@ ICU_TYPES = {
     (Sport.SWIMMING, None): "Swim",
     (Sport.MEDITATION, None): "Other",
 }
+
+
+# Myzone title keyword -> intervals.icu tag
+TAGS = {"hyrox": "Hyrox"}
+
+
+def tags_for(text: str | None) -> list[str]:
+    low = (text or "").lower()
+    return [tag for key, tag in TAGS.items() if key in low]
 
 
 def icu_type(sport: Sport, sub: SubSport) -> str:
