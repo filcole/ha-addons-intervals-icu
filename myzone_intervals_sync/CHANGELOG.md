@@ -1,13 +1,15 @@
 # Changelog
 
+## 0.9.3
+- Every WOULD/SKIP/DONE line shows its start-end time (UK time): the existing activity's for
+  add_hr/skip lines, the new workout's for uploads. Under each Myzone session the lines are in
+  start-time order.
+
 ## 0.9.2
 - Fix: a Stages ride that is the same class as an intervals.icu activity was counted as a second
   activity and used up a title part, so e.g. "Cyclone (Kelly), Pilates (Louise)" lost its
   Pilates class and the time was wrongly judged on HR. Named classes (Pilates, Yoga...) are
   never put through the HR test.
-- Every WOULD/SKIP/DONE line shows its start-end time (UK time): the existing activity's for
-  add_hr/skip lines, the new workout's for uploads. Under each Myzone session the lines are in
-  start-time order.
 
 ## 0.9.1
 - The log and last_run.txt show each Myzone session as a heading (time span, title, Myzone
