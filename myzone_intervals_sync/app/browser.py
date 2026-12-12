@@ -16,7 +16,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 SECRET = re.compile(r"(pass(word)?|token|secret|session|cookie|auth)", re.I)
-EMAIL_SEL = "input[type=email], input[name*=email i], input[id*=email i], input[name*=user i]"
+EMAIL_SEL = ("input[type=email], input[name*=email i], input[id*=email i], "
+             "input[name=Username], input[name*=user i]")
 PASS_SEL = "input[type=password]"
 
 

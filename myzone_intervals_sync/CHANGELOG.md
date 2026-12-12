@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.0
+- Stages Cloud: signs in, lists rides and downloads their FIT files (API mapped from a browser recording).
+
 ## 0.2.3
 - Progress logging for discovery (each site, sign-in, page and click) and for each sync pass.
 - Chromium no longer relies on /dev/shm, which is small inside Home Assistant containers and can make the browser hang.

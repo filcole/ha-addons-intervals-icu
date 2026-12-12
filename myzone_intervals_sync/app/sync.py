@@ -78,9 +78,9 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
         log.warning("%s", e)
     if cfg.stages_email:
         try:
-            rides = stages.fetch_rides(ctx, oldest, today)
-        except NotImplementedError as e:
-            log.warning("%s", e)
+            rides = stages.fetch_rides(ctx, oldest, today, cfg.stages_email, cfg.stages_password)
+        except Exception:
+            log.exception("Could not read Stages Cloud; carrying on without it")
     activities = icu.activities(oldest - timedelta(days=1), today + timedelta(days=1))
     log.info("Found %d Myzone sessions, %d Stages rides, %d intervals.icu activities since %s",
              len(sessions), len(rides), len(activities), oldest)
