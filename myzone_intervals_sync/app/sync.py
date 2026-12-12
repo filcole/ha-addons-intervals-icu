@@ -120,13 +120,21 @@ def _window(cfg: Config, state: State, today: date) -> tuple[date, bool]:
     return start, True
 
 
-def _myzone_sessions(cfg: Config, ctx, oldest: date, newest: date) -> list[HrSession]:
+def _myzone_sessions(cfg: Config, ctx, oldest: date, newest: date, problems: list | None = None) -> list[HrSession]:
     """Myzone sessions in month-sized requests, so a year's backfill is not one huge download."""
-    out, day = [], oldest
+    out, day, failed = [], oldest, 0
     while day <= newest:
         end = min(newest, day + timedelta(days=30))
-        out += myzone.fetch_sessions(ctx, day, end, cfg.myzone_email, cfg.myzone_password)
+        try:
+            out += myzone.fetch_sessions(ctx, day, end, cfg.myzone_email, cfg.myzone_password)
+        except Exception as e:  # one bad month shouldn't lose the rest
+            failed += 1
+            if problems is not None:
+                problems.append((day, end))
+            log.warning("Myzone: could not read %s..%s (%s)", day, end, e)
         day = end + timedelta(days=1)
+    if failed and not out:
+        raise RuntimeError(f"Myzone: all {failed} downloads failed")
     seen = set()
     return [s for s in out if not (s.source_id in seen or seen.add(s.source_id))]
 
@@ -163,7 +171,10 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
     log.info("%s from %s to %s", "Backfill" if backfill else "Checking", oldest, today)
     sessions, rides, ok = [], [], True
     try:
-        sessions = _myzone_sessions(cfg, ctx, oldest, today)
+        problems: list = []
+        sessions = _myzone_sessions(cfg, ctx, oldest, today, problems)
+        if problems:
+            ok = False  # retry the backfill next run for the months that failed
         if not sessions and (today - oldest).days > 14:
             ok = False  # weeks with nothing at all is a fetch problem, not a quiet spell
             log.warning("Myzone returned no sessions for %s..%s; the backfill will be retried", oldest, today)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.5
+- Days or months with no Myzone sessions (empty CSV, empty or odd JSON) are handled quietly.
+- Each month of the backfill is fetched on its own: one failing month is logged and retried
+  next run without losing the others.
+
 ## 0.8.4
 - Fix: crash comparing times ("offset-naive and offset-aware") when an intervals.icu activity
   only has a local start time; those are now read as UK time.

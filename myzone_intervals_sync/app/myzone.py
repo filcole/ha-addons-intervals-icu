@@ -76,7 +76,9 @@ def fetch_sessions(ctx, oldest: date, newest: date, email: str = "", password: s
         if attempt == 1:
             sign_in(ctx, email, password, force=True)
     else:
-        raise RuntimeError("Myzone CSV download keeps coming back empty; see the warning above")
+        if listed:
+            raise RuntimeError("Myzone CSV download keeps coming back empty; see the warning above")
+        sessions = []  # nothing listed either: just no sessions in this range
     try:
         types = {m.get("sStart", "")[:16].replace(" ", "T"): m.get("activityType") for m in moves.get("data") or []}
         for s in sessions:

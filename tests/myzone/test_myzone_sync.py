@@ -601,3 +601,48 @@ def test_backfill_not_marked_done_when_myzone_empty(tmp_path, monkeypatch):
     st = State(cfg.state_file)
     sync.run_once(cfg, WindowIcu(), None, st, today=date(2026, 12, 12))
     assert "backfilled_from" not in st.data
+
+
+def _ctx(csv_text, moves_text):
+    class Req:
+        def get(self, url, params=None, max_redirects=None):
+            if "movecalendar" in url: return _Resp('{"data": []}')
+            if "movesbyrange/" in url: return _Resp(moves_text)
+            return _Resp(csv_text)
+
+    class Ctx:
+        request = Req()
+        def clear_cookies(self): pass
+    return Ctx()
+
+
+def test_no_myzone_sessions_is_fine(monkeypatch):
+    from app import myzone, myzone_csv
+    monkeypatch.setattr(myzone, "sign_in", lambda *a, **k: None)
+    for csv_text, moves in [("", '{"data": []}'), ("", '{"data": false}'), ("", "{}"), ("", "not json"),
+                            ("Start,End,,,MEPs\r\n", '{"data": []}'), ("No moves found", '{"data": []}')]:
+        assert myzone.fetch_sessions(_ctx(csv_text, moves), date(2026, 12, 1), date(2026, 12, 3)) == []
+    assert myzone_csv.parse("") == [] and myzone_csv.parse("\r\n\r\n") == []
+
+
+def test_quiet_days_run_without_crash(tmp_path, monkeypatch):
+    from app import myzone
+    from app.state import State
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [])
+    cfg = _cfg(tmp_path)
+    st = State(cfg.state_file)
+    st.data["backfilled_from"] = "2026-01-01"  # ongoing run, last 3 days only
+    assert sync.run_once(cfg, WindowIcu([act("i1", T0, 30)]), None, st, today=date(2026, 12, 12)) == []
+    assert st.data["backfilled_from"] == "2026-01-01"
+
+
+def test_one_bad_month_does_not_lose_the_rest(tmp_path, monkeypatch):
+    from app import myzone
+
+    def fetch(ctx, a, b, *x, **k):
+        if a.month == 3:
+            raise RuntimeError("boom")
+        return [sess(f"m{a}", start=datetime(a.year, a.month, a.day, 18, tzinfo=timezone.utc))]
+    monkeypatch.setattr(myzone, "fetch_sessions", fetch)
+    out = sync._myzone_sessions(_cfg(tmp_path), None, date(2026, 1, 1), date(2026, 12, 12))
+    assert len(out) == 11
