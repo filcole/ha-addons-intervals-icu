@@ -144,3 +144,24 @@ def test_ride_with_hr_keeps_power():
     stages_fit = b.build().to_bytes()
     out = [m for m in _records(fitwriter.ride_with_hr(stages_fit, sess(mins=5))) if m.name == "record"]
     assert out[10].get_value("power") == 210 and out[10].get_value("heart_rate") == 120
+
+
+def test_parse_myzone_csv():
+    from pathlib import Path
+    from app import myzone_csv
+    text = (Path(__file__).parent / "data" / "myzone_activity_sample.csv").read_text()
+    a, b = myzone_csv.parse(text)
+    assert a.activity == "Wattbike session, with comma"
+    assert a.start.isoformat() == "2026-12-11T20:05:00+00:00" and a.duration_s == 660
+    assert a.hr[0] == (0, 100) and a.hr[-1] == (600, 110) and len(a.hr) == 11
+    assert b.activity == "Blaze (Demi)" and b.start.hour == 6 and b.hr[2] == (120, 122)
+    # per-minute samples are held between minutes
+    assert fitwriter.hr_at(b.hr, 150) == 122
+
+
+def test_parse_myzone_csv_summer_time():
+    from app import myzone_csv
+    text = ("Start,End,,,MEPs,Duration\r\n7:00 AM,7:01 AM,Run,1,1,1,0,0,0,0,0,2026-07-01\r\n\r\n"
+            "Time,hr\r\n2026-07-01 07:00,100\r\n")
+    [s] = myzone_csv.parse(text)
+    assert s.start.isoformat() == "2026-07-01T07:00:00+01:00"

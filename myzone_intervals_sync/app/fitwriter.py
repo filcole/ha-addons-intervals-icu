@@ -47,7 +47,7 @@ def _ms(dt: datetime) -> int:
 
 
 def hr_at(samples: list[tuple[int, int]], offset_s: float) -> int | None:
-    """Nearest-earlier HR sample, held for up to 90 s (Myzone may sample sparsely)."""
+    """Nearest-earlier HR sample, held for up to 90 s (Myzone CSV gives one per minute)."""
     best = None
     for t, bpm in samples:
         if t <= offset_s:

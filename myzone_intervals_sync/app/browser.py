@@ -74,10 +74,17 @@ def discover(ctx, name: str, login_url: str, email: str, password: str,
 
     page = ctx.new_page()
     page.on("response", on_response)
+    page.on("framenavigated", lambda f: found.append({"navigated": f.url}) if f == page.main_frame else None)
+    page.on("download", lambda d: found.append({"download": d.url, "filename": d.suggested_filename}))
     login(page, login_url, email, password)
     for url in visit:
         try:
             page.goto(url, wait_until="networkidle")
+            links = page.eval_on_selector_all(
+                "a[href], [onclick], form[action]",
+                "els => els.map(e => ({tag: e.tagName, text: (e.innerText||e.title||'').trim().slice(0,60),"
+                " href: e.getAttribute('href'), onclick: e.getAttribute('onclick'), action: e.getAttribute('action')}))")
+            found.append({"page": page.url, "links": links[:300]})
             for text in click_texts:
                 loc = page.get_by_text(text, exact=False)
                 if loc.count():

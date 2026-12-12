@@ -20,7 +20,7 @@ def run_discovery(cfg: Config) -> None:
     with browser.browser(Path("/data/browser-state.json")) as ctx:
         if cfg.myzone_email:
             browser.discover(ctx, "myzone", myzone.LOGIN_URL, cfg.myzone_email, cfg.myzone_password,
-                             myzone.DISCOVERY_PAGES, out, click_texts=("Moves", "History"))
+                             myzone.DISCOVERY_PAGES, out, click_texts=myzone.DISCOVERY_CLICKS)
         if cfg.stages_email:
             browser.discover(ctx, "stages", stages.LOGIN_URL, cfg.stages_email, cfg.stages_password,
                              stages.DISCOVERY_PAGES, out, click_texts=("Workouts", "History"))
