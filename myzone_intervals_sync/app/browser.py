@@ -32,7 +32,8 @@ def _redact(obj):
 def browser(storage_path: Path):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        b = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        log.info("Starting headless browser")
+        b = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
         ctx = b.new_context(
             storage_state=str(storage_path) if storage_path.exists() else None,
             user_agent=("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "

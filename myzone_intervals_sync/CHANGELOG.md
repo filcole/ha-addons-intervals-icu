@@ -2,6 +2,7 @@
 
 ## 0.2.3
 - Progress logging for discovery (each site, sign-in, page and click) and for each sync pass.
+- Chromium no longer relies on /dev/shm, which is small inside Home Assistant containers and can make the browser hang.
 
 ## 0.2.2
 - Logs its version at startup.
