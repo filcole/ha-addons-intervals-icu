@@ -3,7 +3,7 @@ plan with merge.plan(), then apply (or, in dry run, only log) each action."""
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -16,6 +16,8 @@ from .model import Activity, HrSession
 from .state import State
 
 log = logging.getLogger(__name__)
+# Wait this long after a session ends before acting, so Coros/Strava uploads have arrived first
+SETTLE = timedelta(hours=3)
 
 
 def _key(a: Action) -> str:
@@ -81,6 +83,12 @@ def run_once(cfg: Config, icu: Intervals, ctx, state: State, today: date | None 
             rides = stages.fetch_rides(ctx, oldest, today, cfg.stages_email, cfg.stages_password)
         except Exception:
             log.exception("Could not read Stages Cloud; carrying on without it")
+    cutoff = datetime.now(timezone.utc) - SETTLE
+    recent = [s for s in sessions if s.end > cutoff] + [r for r in rides if r.end > cutoff]
+    if recent:
+        log.info("Leaving %d session(s) from the last %s for a later run", len(recent), SETTLE)
+    sessions = [s for s in sessions if s.end <= cutoff]
+    rides = [r for r in rides if r.end <= cutoff]
     activities = icu.activities(oldest - timedelta(days=1), today + timedelta(days=1))
     log.info("Found %d Myzone sessions, %d Stages rides, %d intervals.icu activities since %s",
              len(sessions), len(rides), len(activities), oldest)

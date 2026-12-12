@@ -2,6 +2,7 @@
 
 ## 0.4.0
 - Myzone: signs in to moves.myzone.org and downloads the Activity Report CSV for the backfill window, plus activity types. The add-on now runs end to end; dry run is still on by default.
+- Sessions are only handled 3 hours after they end, so Coros and Strava uploads arrive first.
 
 ## 0.3.0
 - Stages Cloud: signs in, lists rides and downloads their FIT files (API mapped from a browser recording).
