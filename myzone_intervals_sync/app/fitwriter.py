@@ -49,7 +49,11 @@ SPORTS = [
     ("weight", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("strength", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("row", Sport.ROWING, SubSport.INDOOR_ROWING),
-    ("run", Sport.RUNNING, SubSport.INDOOR_RUNNING),
+    ("walk", Sport.WALKING, SubSport.GENERIC),
+    ("tread", Sport.RUNNING, SubSport.INDOOR_RUNNING),
+    ("run", Sport.RUNNING, SubSport.GENERIC),
+    ("sprint", Sport.RUNNING, SubSport.GENERIC),
+    ("stride", Sport.RUNNING, SubSport.GENERIC),
     ("swim", Sport.SWIMMING, SubSport.GENERIC),
 ]
 
@@ -202,6 +206,7 @@ ICU_TYPES = {
     (Sport.ROWING, None): "Rowing",
     (Sport.RUNNING, None): "Run",
     (Sport.SWIMMING, None): "Swim",
+    (Sport.WALKING, None): "Walk",
     (Sport.MEDITATION, None): "Other",
 }
 

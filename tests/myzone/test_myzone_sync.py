@@ -986,3 +986,46 @@ def test_existing_activity_gets_hyrox_tag_only_when_title_says_so():
     assert not [a for a in merge.plan([s], [], [coros]) if a.kind == "add_tag"]
     plain = _hr_session("m2", t0, [(60, 150)], "Circuits")
     assert not [a for a in merge.plan([plain], [], [coros]) if a.kind == "add_tag"]
+
+
+def test_comment_parts_do_not_make_workouts():
+    # "Salted Crisps" is a comment, not a workout: the gap after the run is judged on HR
+    t0 = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    s = _hr_session("m", t0, [(40, 150), (30, 80)], "Run 9k with Rick, Salted Crisps")
+    run = Activity("i1", t0, 40 * 60, "Run", "COROS", None, True, True, "Morning Run")
+    out = merge.plan([s], [], [run], z2=135)
+    assert not [a for a in out if a.kind == "upload_hr_only"]
+    assert any("not a workout" in a.reason for a in out)
+
+
+def test_scattered_hr_is_not_a_workout_but_a_solid_block_is_kept_trimmed():
+    t0 = datetime(2026, 6, 2, 9, 0, tzinfo=UTC)
+    run = Activity("i1", t0, 30 * 60, "Run", "COROS", None, True, True, "Run")
+    scattered = [(30, 150)] + [(3, 140), (5, 80)] * 10  # 30 min above Z2 in total, never 7 in a row
+    out = merge.plan([_hr_session("m", t0, scattered, "Run")], [], [run], z2=135)
+    assert not [a for a in out if a.kind == "upload_hr_only"]
+    solid = [(30, 150), (20, 80), (10, 150), (20, 80)]
+    [kept] = [
+        a for a in merge.plan([_hr_session("m2", t0, solid, "Run")], [], [run], z2=135) if a.kind == "upload_hr_only"
+    ]
+    assert kept.session.start == t0 + timedelta(minutes=49) and kept.session.end == t0 + timedelta(minutes=61)
+    assert "longest stretch 10 of 50 min" in kept.reason
+
+
+def test_split_part_too_short_is_skipped():
+    # only 10 minutes before the Wattbike for two named parts: neither can be a 7-minute workout
+    t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
+    s = _hr_session("m", t0, [(10, 150), (30, 140)], "Hyrox, Kettlebells, Wattbike")
+    wattbike = Activity("i9", t0 + timedelta(minutes=10), 30 * 60, "VirtualRide", "UPLOAD", None, True, True, "Ride")
+    out = merge.plan([s], [], [wattbike])
+    assert not [a for a in out if a.kind == "upload_hr_only"]
+    assert len([a for a in out if "too short" in a.reason]) == 2
+
+
+def test_walks_and_outdoor_runs():
+    lab = lambda n: fitwriter.icu_label(*fitwriter.sport_for(n))
+    assert lab("Treads walk") == "Walk" and lab("5k treads") == "Run (indoor)" and lab("Parkrun") == "Run"
+    assert lab("2min sprint") == "Run" and lab("6xStrides") == "Run"
+    s = sess(label="2min sprint")
+    s.activity_type = "Holistic"  # a timetable guess never beats a keyword in the title
+    assert fitwriter.icu_label(*fitwriter.sport_for_session(s)) == "Run"

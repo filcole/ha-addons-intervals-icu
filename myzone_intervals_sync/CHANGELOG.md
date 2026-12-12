@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0
+From the first full-year dry run (413 Myzone sessions):
+- A leftover title part only names a new workout if it says what the workout is: a sport word
+  (run, sprint, row, swim, yoga, Blaze...) or a class on the timetable. Comments and names
+  ("Salted Crisps", "back with Rick", "Arse on Train") no longer become workouts; that time is
+  judged on HR like any other gap.
+- The HR test needs one continuous stretch of 7+ minutes in Z2 or above (one dipping minute
+  allowed), not 7 minutes added up across hours, and a kept workout is trimmed to that stretch.
+- Split parts shorter than 7 minutes are skipped.
+- Types: sprint and strides are Run; run is an outdoor Run unless it says treads (indoor);
+  walks are Walk.
+
 ## 0.8.9
 - Belt-on time between activities counts as a workout when the HR is at or above the bottom of
   your intervals.icu HR Z2 for 7+ minutes (zones read from your sport settings, Run first).
