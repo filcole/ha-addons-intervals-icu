@@ -1,0 +1,75 @@
+"""intervals.icu API client (basic auth with the athlete's API key)."""
+from __future__ import annotations
+
+import gzip
+import logging
+from datetime import date, datetime
+
+import requests
+
+from .model import Activity
+
+BASE = "https://intervals.icu/api/v1"
+log = logging.getLogger(__name__)
+
+
+def _dt(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def parse_activity(a: dict) -> Activity | None:
+    start = a.get("start_date") or a.get("start_date_local")
+    if not start:
+        return None
+    source = a.get("source")
+    streams = a.get("stream_types") or []
+    duration = a.get("elapsed_time") or a.get("moving_time") or 0
+    return Activity(
+        id=str(a["id"]), start=_dt(start), duration_s=int(duration), type=a.get("type"),
+        source=source, device=a.get("device_name"),
+        has_hr=bool(a.get("average_heartrate") or a.get("icu_average_hr") or "heartrate" in streams),
+        has_streams=(source or "").upper() not in ("MANUAL", "STRAVA") and duration > 0,
+    )
+
+
+class Intervals:
+    def __init__(self, athlete_id: str, api_key: str, session: requests.Session | None = None):
+        self.athlete_id = athlete_id
+        self.http = session or requests.Session()
+        self.http.auth = ("API_KEY", api_key)
+
+    def _check(self, r: requests.Response) -> requests.Response:
+        if r.status_code >= 400:
+            log.error("intervals.icu %s %s -> %s %s", r.request.method, r.url, r.status_code, r.text[:300])
+        r.raise_for_status()
+        return r
+
+    def activities(self, oldest: date, newest: date) -> list[Activity]:
+        r = self._check(self.http.get(f"{BASE}/athlete/{self.athlete_id}/activities",
+                                      params={"oldest": oldest.isoformat(), "newest": newest.isoformat()}))
+        return [a for a in (parse_activity(x) for x in r.json()) if a]
+
+    def streams(self, activity_id: str, types: str = "time") -> dict[str, list]:
+        r = self._check(self.http.get(f"{BASE}/activity/{activity_id}/streams",
+                                      params={"types": types}))
+        return {s["type"]: s.get("data") or [] for s in r.json()}
+
+    def put_streams(self, activity_id: str, streams: list[dict]) -> requests.Response:
+        """Update named streams in place. Same row count means other streams are untouched.
+        Needs an intervals.icu supporter account; callers fall back to re-uploading on 403."""
+        return self.http.put(f"{BASE}/activity/{activity_id}/streams", json=streams)
+
+    def original_file(self, activity_id: str) -> bytes:
+        r = self._check(self.http.get(f"{BASE}/activity/{activity_id}/file"))
+        data = r.content
+        return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+
+    def upload(self, filename: str, content: bytes, name: str | None = None,
+               external_id: str | None = None) -> dict:
+        params = {k: v for k, v in (("name", name), ("external_id", external_id)) if v}
+        r = self._check(self.http.post(f"{BASE}/athlete/{self.athlete_id}/activities",
+                                       params=params, files={"file": (filename, content)}))
+        return r.json()
+
+    def delete(self, activity_id: str) -> None:
+        self._check(self.http.delete(f"{BASE}/activity/{activity_id}"))

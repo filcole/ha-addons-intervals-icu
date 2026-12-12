@@ -1,0 +1,103 @@
+import io
+from datetime import date, datetime, timedelta, timezone
+
+import fitdecode
+
+from app import fitwriter, merge, sync
+from app.intervals import parse_activity
+from app.model import Activity, HrSession, RideFile
+
+T0 = datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
+
+
+def act(id, start, mins, source="COROS", has_hr=True, has_streams=True):
+    return Activity(id, start, mins * 60, "Ride", source, None, has_hr, has_streams)
+
+
+def sess(id="m1", start=T0, mins=45, label="Cycling", hr=True):
+    samples = [(t, 120 + t // 60) for t in range(0, mins * 60, 5)] if hr else []
+    return HrSession(id, start, mins * 60, label, samples)
+
+
+def kinds(actions):
+    return [a.kind for a in actions]
+
+
+def test_coros_with_hr_wins():
+    assert kinds(merge.plan([sess()], [], [act("i1", T0, 45)])) == ["skip"]
+
+
+def test_stages_upload_without_hr_gets_myzone_hr():
+    a = act("i2", T0 + timedelta(minutes=1), 43, source="UPLOAD", has_hr=False)
+    [x] = merge.plan([sess()], [], [a])
+    assert x.kind == "add_hr" and x.activity.id == "i2"
+
+
+def test_manual_entry_is_left_alone():
+    a = act("i3", T0, 40, source="MANUAL", has_hr=False, has_streams=False)
+    assert kinds(merge.plan([sess()], [], [a])) == ["skip"]
+
+
+def test_myzone_only_session_is_created():
+    other = act("i4", T0 + timedelta(hours=3), 30)
+    assert kinds(merge.plan([sess(label="Blaze")], [], [other])) == ["upload_hr_only"]
+
+
+def test_small_overlap_is_not_a_match():
+    a = act("i5", T0 + timedelta(minutes=40), 60)  # 5 of 45 minutes overlap
+    assert kinds(merge.plan([sess()], [], [a])) == ["upload_hr_only"]
+
+
+def test_strava_stub_replaced_by_stages_ride():
+    stub = act("123", T0, 44, source="STRAVA", has_hr=False, has_streams=False)
+    ride = RideFile("s1", T0, 44 * 60)
+    [x] = merge.plan([sess()], [ride], [stub])
+    assert x.kind == "upload_ride" and x.ride is ride and x.activity is stub
+
+
+def test_stages_ride_already_in_intervals_not_reuploaded():
+    ride = RideFile("s1", T0, 44 * 60)
+    up = act("i6", T0, 44, source="UPLOAD", has_hr=False)
+    assert kinds(merge.plan([], [ride], [up])) == []
+
+
+def test_hr_shift_between_activity_and_session():
+    s = sess()
+    a = act("i7", T0 + timedelta(seconds=60), 43, source="UPLOAD", has_hr=False)
+    hr = sync.hr_for_times(s, a, [0, 1, 2])
+    assert hr[0] == fitwriter.hr_at(s.hr, 60)
+
+
+def test_parse_activity_from_api():
+    a = parse_activity({"id": "i9", "start_date": "2026-12-07T18:00:59Z", "elapsed_time": 2614,
+                        "type": "Ride", "source": "UPLOAD", "device_name": "STAGES_CYCLING 1"})
+    assert a.start == datetime(2026, 12, 7, 18, 0, 59, tzinfo=timezone.utc)
+    assert not a.has_hr and a.has_streams
+    stub = parse_activity({"id": "1234", "start_date_local": "2026-12-07T18:00:00", "source": "STRAVA"})
+    assert stub.is_strava_stub and not stub.has_streams
+
+
+def _records(fit):
+    with fitdecode.FitReader(io.BytesIO(fit)) as r:
+        return [f for f in r if isinstance(f, fitdecode.FitDataMessage)]
+
+
+def test_hr_only_fit_roundtrip():
+    msgs = _records(fitwriter.hr_only_fit(sess(label="Yoga", mins=5)))
+    recs = [m for m in msgs if m.name == "record"]
+    assert len(recs) == 301 and recs[0].get_value("heart_rate") == 120
+    [session] = [m for m in msgs if m.name == "session"]
+    assert session.get_value("sub_sport") == "yoga"
+
+
+def test_ride_with_hr_keeps_power():
+    from fit_tool.fit_file_builder import FitFileBuilder
+    from fit_tool.profile.messages.record_message import RecordMessage
+    b = FitFileBuilder(auto_define=True)
+    fitwriter._header(b, T0)
+    for t in range(120):
+        r = RecordMessage(); r.timestamp = fitwriter._ms(T0 + timedelta(seconds=t)); r.power = 200 + t
+        b.add(r)
+    stages_fit = b.build().to_bytes()
+    out = [m for m in _records(fitwriter.ride_with_hr(stages_fit, sess(mins=5))) if m.name == "record"]
+    assert out[10].get_value("power") == 210 and out[10].get_value("heart_rate") == 120

@@ -1,0 +1,92 @@
+"""Headless Chromium logins for websites with no public API (Myzone, Stages Cloud).
+
+Discovery mode logs in, browses a few pages and saves every JSON response it sees
+(URL, status and a trimmed body) so the real data endpoints can be mapped. Request
+headers, cookies and anything that looks like a password or token are not saved.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+SECRET = re.compile(r"(pass(word)?|token|secret|session|cookie|auth)", re.I)
+EMAIL_SEL = "input[type=email], input[name*=email i], input[id*=email i], input[name*=user i]"
+PASS_SEL = "input[type=password]"
+
+
+def _redact(obj):
+    if isinstance(obj, dict):
+        return {k: ("<redacted>" if SECRET.search(k) else _redact(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_redact(v) for v in obj[:20]]  # keep the shape, not the whole history
+    return obj
+
+
+@contextmanager
+def browser(storage_path: Path):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        ctx = b.new_context(storage_state=str(storage_path) if storage_path.exists() else None)
+        try:
+            yield ctx
+        finally:
+            storage_path.parent.mkdir(parents=True, exist_ok=True)
+            ctx.storage_state(path=str(storage_path))
+            b.close()
+
+
+def login(page, url: str, email: str, password: str) -> None:
+    page.goto(url, wait_until="networkidle")
+    if not page.locator(PASS_SEL).count():
+        log.info("Already signed in at %s", url)
+        return
+    page.locator(EMAIL_SEL).first.fill(email)
+    page.locator(PASS_SEL).first.fill(password)
+    page.locator(PASS_SEL).first.press("Enter")
+    page.wait_for_load_state("networkidle")
+    if page.locator(PASS_SEL).count():
+        raise RuntimeError(f"Sign-in at {url} did not get past the password form")
+
+
+def discover(ctx, name: str, login_url: str, email: str, password: str,
+             visit: list[str], out_dir: Path, click_texts: tuple[str, ...] = ()) -> Path:
+    found: list[dict] = []
+
+    def on_response(resp):
+        ctype = resp.headers.get("content-type", "")
+        if "json" not in ctype and not resp.url.lower().endswith(".fit"):
+            return
+        entry = {"url": resp.url, "method": resp.request.method, "status": resp.status,
+                 "content_type": ctype}
+        if resp.request.post_data and not SECRET.search(resp.request.post_data or ""):
+            entry["post_data"] = resp.request.post_data[:500]
+        try:
+            entry["body"] = _redact(resp.json()) if "json" in ctype else "<binary>"
+        except Exception:
+            entry["body"] = "<unreadable>"
+        found.append(entry)
+
+    page = ctx.new_page()
+    page.on("response", on_response)
+    login(page, login_url, email, password)
+    for url in visit:
+        try:
+            page.goto(url, wait_until="networkidle")
+            for text in click_texts:
+                loc = page.get_by_text(text, exact=False)
+                if loc.count():
+                    loc.first.click(); page.wait_for_load_state("networkidle")
+        except Exception as e:  # keep going: partial results are still useful
+            log.warning("Discovery visit %s failed: %s", url, e)
+    found.append({"final_url": page.url, "title": page.title()})
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{name}-{datetime.now():%Y%m%d-%H%M%S}.json"
+    out.write_text(json.dumps(found, indent=2, default=str))
+    log.info("Discovery for %s saved %d responses to %s", name, len(found), out)
+    return out

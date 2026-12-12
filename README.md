@@ -1,16 +1,21 @@
-# Myzone to intervals.icu sync
+# Phil's intervals.icu sync add-ons
 
-A Home Assistant app (add-on) repository. The app pulls sessions and heart rate from
-myzonemoves.com and merges them into intervals.icu:
+A Home Assistant app (add-on) repository with two independent add-ons. Add this
+repository once in Home Assistant (**Settings > Apps > App store > ⋮ > Repositories**,
+paste `https://github.com/filcole/myzone-intervals-sync`), then install either or both.
 
-- Sessions only Myzone has (Blaze, yoga, Pilates, forgotten watch) are created in intervals.icu.
-- Myzone heart rate is added to activities that have no heart rate (e.g. Stages Studio
-  cycle classes). Existing data, including power, is never overwritten.
-- Coros activities always win.
+| Add-on | Folder | What it does |
+|---|---|---|
+| TrainerRoad Dropbox to intervals.icu | `trainerroad_dropbox_intervals/` | Uploads TrainerRoad `.fit` files from Dropbox to intervals.icu. Moved here from `filcole/Trainerroad-Dropbox-to-Intervals.icu`; see its own README. |
+| Myzone to intervals.icu sync | `myzone_intervals_sync/` | Adds Myzone heart rate to activities that lack it (e.g. Stages cycle classes) and creates Myzone-only sessions (Blaze, yoga, Pilates). See `myzone_intervals_sync/DOCS.md`. |
 
-Status: skeleton only (step 1). See `docs/research.md` for the findings behind the design.
+Each add-on has its own image, options, state and logs, so a problem in one doesn't stop the other.
 
-## Install
+## Tests
 
-In Home Assistant: Settings > Apps > App store > ⋮ > Repositories, add this repo's URL,
-then install "Myzone to intervals.icu sync".
+```
+pip install -r myzone_intervals_sync/requirements.txt -r trainerroad_dropbox_intervals/app/requirements.txt pytest
+pytest tests
+```
+
+Research behind the Myzone design: `docs/research.md`.

@@ -1,5 +1,5 @@
 name: Myzone to intervals.icu sync
-version: "0.1.0"
+version: "0.2.0"
 slug: myzone_intervals_sync
 description: Sync Myzone sessions and heart rate into intervals.icu
 url: https://github.com/filcole/myzone-intervals-sync
@@ -9,6 +9,9 @@ arch:
 init: false
 startup: application
 boot: auto
+map:
+  - type: share
+    read_only: false
 options:
   myzone_email: ""
   myzone_password: ""
@@ -17,13 +20,17 @@ options:
   poll_interval_minutes: 60
   backfill_days: 30
   dry_run: true
+  discovery: false
   log_level: info
 schema:
-  myzone_email: email
+  myzone_email: str
   myzone_password: password
+  stages_email: "email?"
+  stages_password: "password?"
   intervals_athlete_id: str
   intervals_api_key: password
   poll_interval_minutes: "int(15,1440)"
   backfill_days: "int(0,365)"
   dry_run: bool
+  discovery: bool
   log_level: list(debug|info|warning|error)

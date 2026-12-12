@@ -1,0 +1,33 @@
+name: TrainerRoad Dropbox to intervals.icu
+version: "0.2.0"
+slug: trainerroad_dropbox_intervals
+description: Uploads TrainerRoad .fit files from Dropbox to intervals.icu
+url: https://github.com/filcole/myzone-intervals-sync
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+init: false
+options:
+  intervals_athlete_id: ""
+  intervals_api_key: ""
+  dropbox_app_key: ""
+  dropbox_app_secret: ""
+  dropbox_refresh_token: ""
+  dropbox_folder: /Apps/TrainerRoad
+  poll_interval_hours: 6
+  backfill_days: 7
+  realtime: true
+  log_level: INFO
+schema:
+  intervals_athlete_id: str
+  intervals_api_key: password
+  dropbox_app_key: str
+  dropbox_app_secret: password
+  dropbox_refresh_token: password
+  dropbox_folder: str
+  poll_interval_hours: float(0.25,)
+  backfill_days: int(0,)
+  realtime: bool
+  log_level: list(DEBUG|INFO|WARNING|ERROR)

@@ -1,6 +1,9 @@
-"""Load app options written by the Supervisor to /data/options.json."""
+"""Load options: /data/options.json under Home Assistant, environment variables elsewhere."""
+from __future__ import annotations
+
 import json
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 OPTIONS_PATH = Path("/data/options.json")
@@ -8,16 +11,26 @@ OPTIONS_PATH = Path("/data/options.json")
 
 @dataclass(frozen=True)
 class Config:
-    myzone_email: str
-    myzone_password: str
-    intervals_athlete_id: str
-    intervals_api_key: str
+    myzone_email: str = ""
+    myzone_password: str = ""
+    stages_email: str = ""
+    stages_password: str = ""
+    intervals_athlete_id: str = ""
+    intervals_api_key: str = ""
     poll_interval_minutes: int = 60
     backfill_days: int = 30
     dry_run: bool = True
+    discovery: bool = False
     log_level: str = "info"
+    state_file: str = "/data/state.json"
+    share_dir: str = "/share/myzone_sync"
 
-
-def load(path: Path = OPTIONS_PATH) -> Config:
-    data = json.loads(path.read_text())
-    return Config(**{k: v for k, v in data.items() if k in Config.__dataclass_fields__})
+    @classmethod
+    def load(cls, path: Path = OPTIONS_PATH) -> "Config":
+        data: dict = json.loads(path.read_text()) if path.exists() else {}
+        for f in fields(cls):
+            env = os.environ.get(f.name.upper())
+            if env is not None and f.name not in data:
+                data[f.name] = env.lower() in ("1", "true", "yes") if f.type == "bool" else (
+                    int(env) if f.type == "int" else env)
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})

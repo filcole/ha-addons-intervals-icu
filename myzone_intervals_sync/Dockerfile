@@ -1,12 +1,13 @@
-FROM ghcr.io/home-assistant/base:latest
+# Playwright's image ships Chromium and its system libraries for amd64 and arm64.
+FROM mcr.microsoft.com/playwright/python:v1.66.0-noble
 
 LABEL \
   org.opencontainers.image.title="Myzone to intervals.icu sync" \
   org.opencontainers.image.source="https://github.com/filcole/myzone-intervals-sync"
 
-RUN apk add --no-cache python3 py3-pip
-COPY requirements.txt /app/requirements.txt
-RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r /app/requirements.txt
-COPY app /app/app
-WORKDIR /app
-CMD ["/opt/venv/bin/python", "-m", "app.main"]
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /srv
+COPY requirements.txt .
+RUN pip install --no-cache-dir --break-system-packages -r requirements.txt
+COPY app ./app
+CMD ["python3", "-m", "app.main"]
