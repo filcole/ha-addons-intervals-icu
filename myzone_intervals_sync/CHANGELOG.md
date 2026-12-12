@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+- The log and last_run.txt show each Myzone session as a heading (time span, title, Myzone
+  activity type, minutes, average and max HR), with the WOULD/SKIP/DONE decisions for it
+  indented underneath.
+
 ## 0.9.0
 From the first full-year dry run (413 Myzone sessions):
 - A leftover title part only names a new workout if it says what the workout is: a sport word
