@@ -21,6 +21,16 @@ from .model import HrSession
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_FMT = ("%I:%M %p", "%H:%M")
+# Myzone adds the Blaze class it linked a move to, in capitals, e.g. "Yoga (Sarah) (BLAZE 45)";
+# it is not part of Phil's title (and would make "Yoga" look like a Blaze class). Myzone also
+# cuts long titles short, so the closing bracket may be missing.
+BLAZE_TAG = re.compile(r"\s*\(BLAZE(?: [A-Z0-9]+)*\)?\s*$")
+
+
+def clean_title(title: str) -> str:
+    title = (title or "").strip()
+    cleaned = BLAZE_TAG.sub("", title).strip()
+    return cleaned or ("Blaze" if title else "")  # a move with only the tag was a Blaze class
 
 
 def _time(date: str, value: str, zone) -> datetime:
@@ -44,7 +54,7 @@ def parse_summary(row: list[str], zone) -> HrSession | None:
         minutes = int(float(row[d - 6] or 0))
     except ValueError:
         minutes = 0
-    name = ",".join(row[2 : d - 8]).strip()
+    name = clean_title(",".join(row[2 : d - 8]))
     duration = max(minutes * 60, int((end - start).total_seconds()))
     return HrSession(source_id=start.strftime("%Y-%m-%dT%H:%M"), start=start, duration_s=duration, activity=name)
 

@@ -153,11 +153,20 @@ def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this sessi
         note = f"; timetable: {c.label}{' (estimated)' if c and c.estimated else ''}" if c else ""
         return [Action("upload_hr_only", why + note, s)]
     out = []
+    parts = tt.title_parts(s.activity)
+    used: set[str] = set()
     for start, end, c in segs:
         assert c is not None  # a split always has a class per segment
         piece = clip(s, start, end)
-        piece.activity = tt.part_for(s.activity, c) or c.label
+        name = tt.part_for(s.activity, c) or c.label
         piece.activity_type = c.class_type or c.name
+        if name in used:
+            # Each title part is one class (7 Jul: the 19:30 slot is Yoga, not a second Blaze).
+            spare = next((p for p in parts if p not in used and _recognised(p, [])), None)
+            if spare:
+                name, piece.activity_type = spare, None
+        used.add(name)
+        piece.activity = name
         est = " (estimated timetable)" if c.estimated else ""
         out.append(Action("upload_hr_only", f"{why}; split by timetable into {len(segs)} classes{est}", piece))
     return out
@@ -193,6 +202,16 @@ def _kind(icu_type: str | None) -> str | None:
     return _KIND.get(icu_type, icu_type)
 
 
+# A ride is never a run: a lone title part only pairs with a lone activity when they could be
+# the same thing (8 Dec: "Rhythm (Chania)" is not the 9-minute treadmill run after it). Other
+# kinds may pair, since the watch's sport is sometimes picked wrongly (Rhythm as Badminton).
+_DISTINCT = {"Ride", "Run", "Swim", "Rowing", "Walk"}
+
+
+def _compatible(a: str | None, b: str | None) -> bool:
+    return a == b or not (a in _DISTINCT and b in _DISTINCT)
+
+
 def _part_kind(part: str) -> str | None:
     from .fitwriter import icu_type, sport_for
 
@@ -221,7 +240,7 @@ def _title_layout(title: str, acts: list[Activity], rides: list[RideFile] | None
             if obj is not None:
                 owners[i] = obj
     free = [i for i in range(len(parts)) if i not in matched]
-    if len(free) == 1 and len(pool) == 1:
+    if len(free) == 1 and len(pool) == 1 and _compatible(_part_kind(parts[free[0]]), pool[0][1]):
         # One part and one activity left over: they must be the same thing.
         _, _, a, b, obj = pool.pop()
         matched[free[0]] = (a, b)
@@ -237,18 +256,75 @@ def _leftover_parts(title: str, acts: list[Activity], rides: int = 0) -> list[st
     return [p for i, p in enumerate(parts) if i not in matched]
 
 
-def _parts_for_gap(a: datetime, b: datetime, parts: list[str], matched: dict, used: set[int]) -> list[int]:
-    """Unmatched title parts that belong to the gap [a, b): those written between the activity
-    before the gap and the one after it (titles list things in the order they were done)."""
+def _secs(a0: datetime, a1: datetime, b0: datetime, b1: datetime) -> float:
+    return max(0.0, (min(a1, b1) - max(a0, b0)).total_seconds())
+
+
+def _assign_parts(
+    s: HrSession,
+    spans: list[tuple[datetime, datetime]],
+    parts: list[str],
+    matched: dict[int, tuple[datetime, datetime]],
+    classes: list,
+    reference: list[int],
+    z2: int | None,
+) -> dict[int, list[int]]:
+    """Which unmatched title parts belong to which belt-on gap ({gap index: [part index]}).
+
+    1. A part that names a class on the timetable goes to the gap that class falls in (4 Apr:
+       Rhythm and Yoga are after the 09:55 Coros workout, not squeezed in before it). If the
+       class falls on a matched activity instead, that activity is the class.
+    2. Other parts keep the title's order around the matched activities and the parts placed by
+       the timetable, and prefer a gap nothing else has taken that looks like a workout, then
+       any free gap, then the longest gap (two classes in one gap are split later).
+    Parts that are only comments ("Salted Crisps") never name a gap."""
+    from . import timetable as tt
+
+    free = [i for i in range(len(parts)) if i not in matched and _recognised(parts[i], classes)]
+    where: dict[int, int] = {}
+    placed: dict[int, tuple[datetime, datetime]] = dict(matched)
+    for i in free:
+        cands = [c for c in classes if tt.title_score(parts[i], c) > 0 and _secs(c.start, c.end, s.start, s.end) > 0]
+        if not cands:
+            continue
+        c = max(cands, key=lambda c: (tt.title_score(parts[i], c), _secs(c.start, c.end, s.start, s.end)))
+        inside = [_secs(c.start, c.end, a, b) for a, b in spans]
+        best = max(range(len(spans)), key=lambda g: inside[g]) if spans else None
+        if best is not None and inside[best] >= c.minutes * 60 / 3:
+            where[i] = best
+            placed[i] = (c.start, c.end)
+        elif c.minutes and _secs(c.start, c.end, s.start, s.end) - sum(inside) >= c.minutes * 60 / 2:
+            placed[i] = (c.start, c.end)  # the class is (mostly) one of the matched activities
     slack = timedelta(minutes=2)
-    before = [i for i, (_, e) in matched.items() if e <= a + slack]
-    after = [i for i, (st, _) in matched.items() if st >= b - slack]
-    lo = max(before) if before else -1
-    hi = min(after) if after else len(parts)
-    free = [i for i in range(len(parts)) if i not in matched and i not in used]
-    if lo < hi:
-        return [i for i in free if lo < i < hi]
-    return free  # title not in time order: fall back to whatever is left
+    lively = {
+        g
+        for g, (a, b) in enumerate(spans)
+        if len(clip(s, a, b).hr) and looks_like_workout(clip(s, a, b), reference, z2)[0]
+    }
+    last = -1
+    for i in free:
+        if i in placed:
+            continue
+        lo = max((e for j, (_, e) in placed.items() if j < i), default=None)
+        hi = min((st for j, (st, _) in placed.items() if j > i), default=None)
+        if lo is not None and hi is not None and lo > hi + slack:
+            cands = list(range(len(spans)))  # title not in time order: any gap will do
+        else:
+            # none fits: it happened before the belt went on or after it came off
+            far = s.start - timedelta(days=1), s.end + timedelta(days=1)
+            win = (lo or far[0], hi or far[1])
+            cands = [g for g, (a, b) in enumerate(spans) if _secs(a, b, *win) >= MIN_GAP_MINUTES * 60]
+        cands = [g for g in cands if g >= last] or cands
+        if not cands:
+            continue
+        taken = set(where.values())
+        open_ = [g for g in cands if g not in taken]
+        g = min([g for g in open_ if g in lively] or open_ or [max(cands, key=lambda g: spans[g][1] - spans[g][0])])
+        where[i] = last = g
+    out: dict[int, list[int]] = {}
+    for i in sorted(where):
+        out.setdefault(where[i], []).append(i)
+    return out
 
 
 def _hr_dip(s: HrSession, lo: datetime, hi: datetime) -> datetime:
@@ -352,6 +428,21 @@ def looks_like_workout(
     return True, stats, (a, b)
 
 
+WARMUP_MINUTES = 15
+
+
+def _next_to(active: tuple[datetime, datetime], covered: list[tuple[datetime, datetime]]) -> str | None:
+    """'before' when a short active stretch runs straight into a matched activity: the warm-up
+    before the watch was started."""
+    a, b = active
+    if (b - a).total_seconds() >= WARMUP_MINUTES * 60:
+        return None
+    near = timedelta(minutes=2)
+    if any(abs(b - c0) <= near for c0, _ in covered):
+        return "before"
+    return None  # straight after one is often a short workout of its own (a 2K row)
+
+
 def _recognised(name: str, classes: list) -> bool:
     """Does a title part name a workout (a sport keyword or a class on the timetable), rather
     than being a comment like "Salted Crisps" or a name like "Rick"?"""
@@ -363,6 +454,37 @@ def _recognised(name: str, classes: list) -> bool:
     return any(tt.title_score(name, c) > 0 for c in classes)
 
 
+def localise(sessions: list[HrSession], activities: list[Activity], home: str = "Europe/London") -> list[HrSession]:
+    """Myzone gives wall-clock times in whatever zone the phone was in, but they are read as UK
+    time. On a day abroad (every intervals.icu activity that day was recorded in one other zone,
+    or the days either side were) re-read the session in that zone (Venice, 25 Oct: otherwise the
+    marathon's last hour looks like an extra workout)."""
+    from dataclasses import replace
+    from zoneinfo import ZoneInfo
+
+    zones: dict = {}
+    for a in activities:
+        tz = a.timezone or home
+        try:
+            day = _aware(a.start).astimezone(ZoneInfo(tz)).date()
+        except Exception:
+            continue
+        zones.setdefault(day, set()).add(tz)
+
+    def away(day) -> str | None:
+        z = zones.get(day)
+        if z is None:
+            before, after = zones.get(day - timedelta(days=1)), zones.get(day + timedelta(days=1))
+            z = before if before and before == after else None
+        return next(iter(z)) if z and len(z) == 1 and home not in z else None
+
+    out = []
+    for s in sessions:
+        zone = away(s.start.date())
+        out.append(replace(s, start=s.start.replace(tzinfo=ZoneInfo(zone))) if zone else s)
+    return out
+
+
 def plan(
     sessions: list[HrSession],
     rides: list[RideFile],
@@ -372,6 +494,7 @@ def plan(
 ) -> list[Action]:
     actions: list[Action] = []
     used_rides: set[str] = set()
+    sessions = localise(sessions, activities)
 
     for s in sorted(sessions, key=lambda x: x.start):
         acts = matches(s.start, s.end, activities)
@@ -406,18 +529,17 @@ def plan(
             new_tags = [tg for tg in tags_for(parts[i]) if tg not in act.tags]
             if new_tags:
                 actions.append(Action("add_tag", f"Myzone title says {parts[i]!r}", s, act, tags=new_tags))
-        used: set[int] = set()
         reference = [b for w0, w1 in covered for _, b in clip(s, w0, w1).hr]
-        for a, b in gaps(s.start, s.end, covered):
-            if (b - a).total_seconds() < MIN_GAP_MINUTES * 60:
-                continue
+        spans = [
+            (a, b)
+            for a, b in gaps(s.start, s.end, covered)
+            if (b - a).total_seconds() >= MIN_GAP_MINUTES * 60 and len(clip(s, a, b).hr) >= MIN_GAP_SAMPLES
+        ]
+        classes = timetable.classes_on(s.start.date()) if timetable else []
+        named = _assign_parts(s, spans, parts, matched, classes, reference, z2)
+        for g, (a, b) in enumerate(spans):
             part = clip(s, a, b)
-            if len(part.hr) < MIN_GAP_SAMPLES:
-                continue
-            mine = _parts_for_gap(a, b, parts, matched, used)
-            used.update(mine)
-            classes = timetable.classes_on(a.date()) if timetable else []
-            names = [parts[i] for i in mine if _recognised(parts[i], classes)]
+            names = [parts[i] for i in named.get(g, [])]
             if names:
                 # The title names another workout besides the matched activities: that's this
                 # gap, one workout per part, in the order they're written.
@@ -433,6 +555,12 @@ def plan(
             if not ok or active is None:
                 part.activity = f"{s.activity} (between activities)"
                 actions.append(Action("skip", f"belt-on time outside the activities, not a workout: {stats}", part))
+                continue
+            beside = _next_to(active, covered)
+            if beside:
+                # 6 Oct: the 9 minutes before the watch was started are the class's warm-up.
+                part.activity = f"{s.activity} ({beside} of a matched activity)"
+                actions.append(Action("skip", f"belt-on time just {beside} a matched activity: {stats}", part))
                 continue
             kept = clip(s, *active)
             kept.activity = ""

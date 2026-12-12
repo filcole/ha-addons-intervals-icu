@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.4
+Fixes from the 0.9.2 full-year dry run:
+- Sessions abroad: Myzone times are the phone's local time. On days when intervals.icu
+  activities were recorded in another time zone (Venice, Málaga) the session is read in that
+  zone, so the marathon's "last hour" is no longer an extra workout.
+- Class names go to the belt-on gap the timetable puts the class in (4 Apr: Rhythm and Yoga
+  after the Coros workout, not squeezed into the 36 minutes before it). Without a timetable
+  slot, a name keeps the title's order and prefers a free gap whose HR looks like a workout.
+- A lone title part only pairs with a lone activity of a compatible kind: a ride class is
+  never the treadmill run after it (8 Dec).
+- A short burst of HR running straight into a matched activity is the warm-up before the
+  watch was started, not a separate workout (6 Oct).
+- The first sport named in a title decides the type ("Fresh Bodypump ... no cyclone before!"
+  is WeightTraining); "PT" is WeightTraining; "Spirit" and "tread" only qualify other words.
+- A timetable split uses each title part once (7 Jul: Blaze, Rhythm, Yoga, not Blaze twice).
+- Myzone's "(BLAZE 45)" / "(BLAZE TURBO)" tag is dropped from titles.
+
 ## 0.9.3
 - Every WOULD/SKIP/DONE line shows its start-end time (UK time): the existing activity's for
   add_hr/skip lines, the new workout's for uploads. Under each Myzone session the lines are in

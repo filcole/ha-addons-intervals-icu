@@ -1067,3 +1067,119 @@ def test_stages_copy_of_an_activity_does_not_take_a_title_part():
     pilates = out[1].session
     assert pilates.activity == "Pilates (Louise)" and pilates.start == t0 + timedelta(minutes=48)
     assert fitwriter.icu_label(*fitwriter.sport_for_session(pilates)) == "Pilates"
+
+
+def _day_tt(day, classes):
+    from app.timetable import Timetable
+
+    return Timetable(
+        {day: [{"start": st, "minutes": m, "name": n, "instructors": [i], "type": ""} for st, m, n, i in classes]},
+        tz="UTC",
+    )
+
+
+def test_session_abroad_is_read_in_local_time():
+    # Venice, 25 Oct: Myzone says 09:41 (Italian time); read as UK time it ends an hour late
+    from zoneinfo import ZoneInfo
+
+    uk = ZoneInfo("Europe/London")
+    s = _hr_session("m", datetime(2026, 10, 25, 9, 41, tzinfo=uk), [(236, 150), (5, 80)], "Venice Marathon")
+    run = Activity("i1", datetime(2026, 10, 25, 8, 41, tzinfo=UTC), 236 * 60, "Run", "COROS", None, True, True)
+    run.timezone = "Europe/Rome"
+    out = merge.plan([s], [], [run], z2=135)
+    assert [a.kind for a in out] == ["skip"]
+    assert out[0].origin.start.utcoffset() == timedelta(hours=1)
+    home = Activity("i2", datetime(2026, 10, 25, 8, 41, tzinfo=UTC), 236 * 60, "Run", "COROS", None, True, True)
+    home.timezone = "Europe/London"  # a day at home: times stay as they are
+    assert merge.localise([s], [home])[0].start == s.start
+
+
+def test_parse_activity_keeps_timezone():
+    a = parse_activity({"id": 1, "start_date": "2026-10-25T08:41:31Z", "timezone": "Europe/Rome"})
+    assert a is not None and a.timezone == "Europe/Rome"
+
+
+def test_class_names_go_to_the_gap_the_timetable_puts_them_in():
+    # 4 Apr: belt on 09:19-13:32, one Coros workout 09:55-10:26; Rhythm and Yoga come after it
+    t0 = datetime(2026, 4, 4, 9, 19, tzinfo=UTC)
+    s = _hr_session(
+        "m", t0, [(36, 140), (31, 130), (79, 140), (15, 80), (52, 75)], "Blaze (Demi), Rhythm (Jess), Yoga (Sarah)"
+    )
+    coros = Activity("i1", t0 + timedelta(minutes=36), 31 * 60, "Workout", "COROS", None, True, True, "Morning Workout")
+    tt = _day_tt(
+        "2026-04-04",
+        [("09:15", 45, "Blaze", "Demi O"), ("10:30", 45, "RHYTHM", "Jessica"), ("11:45", 60, "Yoga", "Sarah")],
+    )
+    new = [a for a in merge.plan([s], [], [coros], tt, z2=135) if a.kind == "upload_hr_only"]
+    got = [(a.session.activity, f"{a.session.start:%H:%M}-{a.session.end:%H:%M}") for a in new]
+    assert got == [("Blaze (Demi)", "09:19-09:55"), ("Rhythm (Jess)", "10:26-11:45"), ("Yoga (Sarah)", "11:45-12:52")]
+
+
+def test_unplaced_class_name_prefers_the_gap_that_looks_like_a_workout():
+    # 29 Aug, no timetable: waiting before Pilates, then Rhythm (hard) between Pilates and Yoga
+    t0 = datetime(2026, 8, 29, 8, 36, tzinfo=UTC)
+    s = _hr_session(
+        "m",
+        t0,
+        [(50, 70), (59, 75), (5, 90), (50, 145), (28, 80), (60, 65)],
+        "Pain Cave Double (Julia), Rhythm (Jess), Yoga (Sarah)",
+    )
+    pilates = Activity(
+        "i1", t0 + timedelta(minutes=50), 59 * 60, "Pilates", "COROS", None, True, True, "Morning Pilates"
+    )
+    yoga = Activity("i2", t0 + timedelta(minutes=192), 60 * 60, "Yoga", "COROS", None, True, True, "Lunch Yoga")
+    out = merge.plan([s], [], [pilates, yoga], z2=135)
+    new = [a for a in out if a.kind == "upload_hr_only"]
+    assert [(a.session.activity, f"{a.session.start:%H:%M}") for a in new] == [("Rhythm (Jess)", "10:25")]
+
+
+def test_ride_part_does_not_pair_with_a_run():
+    # 8 Dec: Rhythm class (no recording) then a 9-minute treadmill run on the watch
+    t0 = datetime(2026, 12, 8, 18, 34, tzinfo=UTC)
+    s = _hr_session("m", t0, [(73, 145), (9, 160), (11, 90)], "Rhythm (Chania)")
+    run = Activity("i1", t0 + timedelta(minutes=73), 9 * 60, "Run", "COROS", None, True, True, "Evening Run")
+    new = [a for a in merge.plan([s], [], [run], z2=135) if a.kind == "upload_hr_only"]
+    assert [(a.session.activity, a.session.start, a.session.end) for a in new] == [("Rhythm (Chania)", t0, run.start)]
+    # a class logged on the watch under the wrong sport still pairs (Rhythm as Badminton)
+    bad = Activity("i2", t0, 73 * 60, "Badminton", "COROS", None, True, True, "Evening Badminton")
+    new = [a for a in merge.plan([s], [], [bad], z2=135) if a.kind == "upload_hr_only"]
+    assert all(a.session.activity != "Rhythm (Chania)" for a in new)
+
+
+def test_warm_up_before_the_watch_started_is_not_a_workout():
+    # 6 Oct: belt on 18:21, watch started 18:43; 9 minutes of warm-up just before it
+    t0 = datetime(2026, 10, 6, 18, 21, tzinfo=UTC)
+    s = _hr_session("m", t0, [(13, 85), (9, 140), (46, 140)], "Rhythm (Chania) bonkers time!")
+    coros = Activity("i1", t0 + timedelta(minutes=22), 51 * 60, "Badminton", "COROS", None, True, True, "Badminton")
+    out = merge.plan([s], [], [coros], z2=135)
+    assert not [a for a in out if a.kind == "upload_hr_only"]
+    assert any("just before a matched activity" in a.reason for a in out)
+
+
+def test_first_keyword_decides_the_type():
+    lab = lambda n: fitwriter.icu_label(*fitwriter.sport_for(n))
+    assert lab("Fresh Bodypump (Yuliya) no cyclone before!") == "WeightTraining"
+    assert lab("PT Tom Front Squat, Bulgarians, Farmers, Run Lunges Sled x 4") == "WeightTraining"
+    assert lab("Wattbike Trainerroad empty legs attempt") == "Ride (indoor)"  # "empty" is not PT
+    assert lab("Rhythm not Blaze #philfail (Jess)") == "Ride (indoor)"
+    assert lab("Hyrox ish (500m runs and crap wall balls)") == "Crossfit"
+
+
+def test_split_uses_each_title_part_once():
+    # 7 Jul: the estimated timetable has a second Blaze at 19:30, but the title says Yoga
+    t0 = datetime(2026, 7, 7, 17, 50, tzinfo=UTC)
+    s = _hr_session("m", t0, [(40, 140), (60, 140), (48, 70)], "Blaze (Tom), Rhythm (Chania), Yoga (Sarah)")
+    tt = _day_tt(
+        "2026-07-07", [("17:45", 45, "Blaze", "Tom"), ("18:30", 45, "RHYTHM", "Chania"), ("19:30", 45, "Blaze", "Tom")]
+    )
+    out = merge.plan([s], [], [], tt)
+    assert [a.session.activity for a in out] == ["Blaze (Tom)", "Rhythm (Chania)", "Yoga (Sarah)"]
+    assert fitwriter.icu_label(*fitwriter.sport_for_session(out[2].session)) == "Yoga"
+
+
+def test_myzone_blaze_tag_is_dropped_from_titles():
+    from app.myzone_csv import clean_title
+
+    assert clean_title("Yoga (Sarah) (BLAZE 45)") == "Yoga (Sarah)"
+    assert clean_title("Stiff Back Blaze Turbo (Sam) (BLAZE TURBO") == "Stiff Back Blaze Turbo (Sam)"
+    assert clean_title("(BLAZE 45)") == "Blaze" and clean_title("6.15am Demi BLAZE !") == "6.15am Demi BLAZE !"

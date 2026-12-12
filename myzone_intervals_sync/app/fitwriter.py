@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import itertools
+import re
 from datetime import UTC, datetime, timedelta
 
 import fitdecode
@@ -42,6 +43,7 @@ SPORTS = [
     ("bodypump", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("pump", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("kettlebell", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
+    ("pt", Sport.TRAINING, SubSport.STRENGTH_TRAINING),  # personal training with Tom
     ("circuit", Sport.HIIT, SubSport.HIIT),
     ("blaze", Sport.HIIT, SubSport.HIIT),
     ("hiit", Sport.HIIT, SubSport.HIIT),
@@ -50,7 +52,7 @@ SPORTS = [
     ("strength", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("row", Sport.ROWING, SubSport.INDOOR_ROWING),
     ("walk", Sport.WALKING, SubSport.GENERIC),
-    ("tread", Sport.RUNNING, SubSport.INDOOR_RUNNING),
+    ("tread", Sport.RUNNING, SubSport.INDOOR_RUNNING),  # a modifier: see _WEAK
     ("run", Sport.RUNNING, SubSport.GENERIC),
     ("sprint", Sport.RUNNING, SubSport.GENERIC),
     ("stride", Sport.RUNNING, SubSport.GENERIC),
@@ -58,12 +60,32 @@ SPORTS = [
 ]
 
 
+def _key_re(key: str) -> re.Pattern[str]:
+    # Keywords match anywhere ("Parkrun", "6xStrides"), except very short ones such as "pt",
+    # which must be a whole word ("empty legs" is not PT).
+    return re.compile(rf"\b{re.escape(key)}\b" if len(key) <= 2 else re.escape(key))
+
+
+_KEYS = [(_key_re(k), sport, sub) for k, sport, sub in SPORTS]
+
+
+# Words that only qualify another: "Tread" says a run or walk was indoors, and SPIRIT is the
+# brand for a family of classes ("SPIRIT Sound Bath" is a sound bath). Used only when alone.
+_WEAK = {"tread", "spirit"}
+
+
 def sport_for(label: str) -> tuple[Sport, SubSport]:
+    """The sport the label names first: "Fresh Bodypump, no cyclone before!" is BodyPump and
+    "PT Tom: squats, run lunges" is PT."""
     low = (label or "").lower()
-    for key, sport, sub in SPORTS:
-        if key in low:
-            return sport, sub
-    return Sport.TRAINING, SubSport.GENERIC
+    hits = [(m.start(), i) for i, (rx, _, _) in enumerate(_KEYS) if (m := rx.search(low))]
+    strong = [h for h in hits if SPORTS[h[1]][0] not in _WEAK]
+    if not hits:
+        return Sport.TRAINING, SubSport.GENERIC
+    _, sport, sub = _KEYS[min(strong or hits)[1]]
+    if sport == Sport.RUNNING and any(SPORTS[i][0] == "tread" for _, i in hits):
+        sub = SubSport.INDOOR_RUNNING
+    return sport, sub
 
 
 def _ms(dt: datetime) -> int:

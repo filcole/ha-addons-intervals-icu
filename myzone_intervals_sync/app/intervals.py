@@ -45,6 +45,7 @@ def parse_activity(a: dict) -> Activity | None:
         has_streams=(source or "").upper() not in ("MANUAL", "STRAVA") and duration > 0,
         name=a.get("name"),
         tags=list(a.get("tags") or []),
+        timezone=a.get("timezone"),
         description=a.get("description"),
     )
 

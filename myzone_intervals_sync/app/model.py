@@ -51,6 +51,7 @@ class Activity:
     name: str | None = None
     description: str | None = None
     tags: list[str] = field(default_factory=list)
+    timezone: str | None = None  # where it was recorded, e.g. "Europe/Rome"
 
     @property
     def end(self) -> datetime:
