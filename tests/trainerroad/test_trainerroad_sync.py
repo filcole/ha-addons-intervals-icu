@@ -1,14 +1,14 @@
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "trainerroad_dropbox_intervals" / "app"))
 
-import sync  # noqa: E402
+import sync
 
 
 def iso(days_ago):
-    return (datetime.now(timezone.utc) - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime.now(UTC) - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class FakeDropbox:
@@ -46,9 +46,15 @@ class FakeIntervals:
 
 
 def entry(fid, name, days_ago, chash=None):
-    return {".tag": "file", "id": fid, "name": name, "path_display": f"/Apps/TrainerRoad/{name}",
-            "client_modified": iso(days_ago), "server_modified": iso(days_ago),
-            "content_hash": chash or f"h-{fid}"}
+    return {
+        ".tag": "file",
+        "id": fid,
+        "name": name,
+        "path_display": f"/Apps/TrainerRoad/{name}",
+        "client_modified": iso(days_ago),
+        "server_modified": iso(days_ago),
+        "content_hash": chash or f"h-{fid}",
+    }
 
 
 def cfg(tmp_path):
@@ -57,8 +63,7 @@ def cfg(tmp_path):
 
 def test_first_run_backfills_7_days_then_only_new(tmp_path):
     c = cfg(tmp_path)
-    dbx = FakeDropbox([entry("id:1", "old.fit", 30), entry("id:2", "recent.fit", 2),
-                       entry("id:3", "notes.txt", 1)])
+    dbx = FakeDropbox([entry("id:1", "old.fit", 30), entry("id:2", "recent.fit", 2), entry("id:3", "notes.txt", 1)])
     icu = FakeIntervals()
     counts = sync.sync_once(c, dbx, icu, sync.State(c.state_file))
     assert icu.uploads == ["recent.fit"]
@@ -108,9 +113,11 @@ def test_config_from_options(tmp_path, monkeypatch):
     for k in ["INTERVALS_ATHLETE_ID", "INTERVALS_API_KEY", "DROPBOX_FOLDER"]:
         monkeypatch.delenv(k, raising=False)
     opts = tmp_path / "options.json"
-    opts.write_text('{"intervals_athlete_id":"i1","intervals_api_key":"k","dropbox_app_key":"a",'
-                    '"dropbox_app_secret":"b","dropbox_refresh_token":"r",'
-                    '"dropbox_folder":"Apps/TrainerRoad/","poll_interval_hours":6}')
+    opts.write_text(
+        '{"intervals_athlete_id":"i1","intervals_api_key":"k","dropbox_app_key":"a",'
+        '"dropbox_app_secret":"b","dropbox_refresh_token":"r",'
+        '"dropbox_folder":"Apps/TrainerRoad/","poll_interval_hours":6}'
+    )
     c = sync.Config.load(str(opts))
     assert c.dropbox_folder == "/Apps/TrainerRoad"
     assert c.poll_interval_hours == 6.0
@@ -153,8 +160,10 @@ def test_watch_recovers_from_cursor_reset(tmp_path, monkeypatch):
 def test_realtime_option_parsing(tmp_path, monkeypatch):
     monkeypatch.setenv("REALTIME", "false")
     opts = tmp_path / "options.json"
-    opts.write_text('{"intervals_athlete_id":"i1","intervals_api_key":"k","dropbox_app_key":"a",'
-                    '"dropbox_app_secret":"b","dropbox_refresh_token":"r"}')
+    opts.write_text(
+        '{"intervals_athlete_id":"i1","intervals_api_key":"k","dropbox_app_key":"a",'
+        '"dropbox_app_secret":"b","dropbox_refresh_token":"r"}'
+    )
     assert sync.Config.load(str(opts)).realtime is False
 
 
@@ -163,6 +172,7 @@ def test_longpoll_gateway_timeout_is_quiet_retry():
         def post(self, url, json=None, timeout=None):
             self.timeout = json["timeout"]
             return FakeResp(504, "upstream request timeout")
+
     d = sync.Dropbox("k", "s", "r", session=Http())
     assert d.longpoll("cursor", 6 * 3600) == {"changes": False, "backoff": 5}
     assert d.http.timeout == sync.LONGPOLL_MAX_SECONDS

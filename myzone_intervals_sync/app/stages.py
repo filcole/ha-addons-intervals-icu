@@ -8,11 +8,12 @@ Mapped from a browser recording (Dec 2026):
   durationInSeconds, name, avgWatt, avgHeartRate, ...}], ...}, newest first
 - GET /api/v0.1/Workouts/{id}/fit                            -> the FIT file
 """
+
 from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from . import browser
 from .model import RideFile
@@ -56,8 +57,11 @@ class StagesCloud:
         if not self.token:
             self._sign_in()
         for attempt in (1, 2):
-            r = self.ctx.request.get(f"{API}{path}", params=params or None,
-                                     headers={"Authorization": self.token, "Accept": "application/json"})
+            r = self.ctx.request.get(
+                f"{API}{path}",
+                params=params or None,
+                headers={"Authorization": self.token, "Accept": "application/json"},
+            )
             if r.status == 401 and attempt == 1:
                 self._sign_in()  # token expired
                 continue
@@ -72,12 +76,16 @@ class StagesCloud:
         out: list[RideFile] = []
         page_no = 1
         while True:
-            items = self._get(f"/Users/{self.user_id}/workouts",
-                              pageNumber=page_no, pageSize=PAGE_SIZE).json().get("result") or []
+            items = (
+                self._get(f"/Users/{self.user_id}/workouts", pageNumber=page_no, pageSize=PAGE_SIZE)
+                .json()
+                .get("result")
+                or []
+            )
             for w in items:
                 start = datetime.fromisoformat(w["beginTime"].replace("Z", "+00:00"))
                 if start.tzinfo is None:
-                    start = start.replace(tzinfo=timezone.utc)
+                    start = start.replace(tzinfo=UTC)
                 if oldest <= start.date() <= newest:
                     out.append(RideFile(str(w["id"]), start, int(w.get("durationInSeconds") or 0)))
             if len(items) < PAGE_SIZE or not items:

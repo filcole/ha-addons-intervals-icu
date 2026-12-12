@@ -4,6 +4,7 @@ Discovery mode logs in, browses a few pages and saves every JSON response it see
 (URL, status and a trimmed body) so the real data endpoints can be mapped. Request
 headers, cookies and anything that looks like a password or token are not saved.
 """
+
 from __future__ import annotations
 
 import json
@@ -16,8 +17,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 SECRET = re.compile(r"(pass(word)?|token|secret|session|cookie|auth)", re.I)
-EMAIL_SEL = ("input[type=email], input[name*=email i], input[id*=email i], "
-             "input[name=Username], input[name*=user i]")
+EMAIL_SEL = "input[type=email], input[name*=email i], input[id*=email i], input[name=Username], input[name*=user i]"
 PASS_SEL = "input[type=password]"
 
 
@@ -32,14 +32,18 @@ def _redact(obj):
 @contextmanager
 def browser(storage_path: Path):
     from playwright.sync_api import sync_playwright
+
     with sync_playwright() as p:
         log.info("Starting headless browser")
         b = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
         ctx = b.new_context(
             storage_state=str(storage_path) if storage_path.exists() else None,
-            user_agent=("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/131.0.0.0 Safari/537.36"),
-            locale="en-GB", timezone_id="Europe/London")
+            user_agent=(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+            locale="en-GB",
+            timezone_id="Europe/London",
+        )
         try:
             yield ctx
         finally:
@@ -81,16 +85,23 @@ def login(page, url: str, email: str, password: str) -> None:
     log.info("Signed in, now at %s", page.url)
 
 
-def discover(ctx, name: str, login_url: str, email: str, password: str,
-             visit: list[str], out_dir: Path, click_texts: tuple[str, ...] = ()) -> Path:
+def discover(
+    ctx,
+    name: str,
+    login_url: str,
+    email: str,
+    password: str,
+    visit: list[str],
+    out_dir: Path,
+    click_texts: tuple[str, ...] = (),
+) -> Path:
     found: list[dict] = []
 
     def on_response(resp):
         ctype = resp.headers.get("content-type", "")
         if "json" not in ctype and not resp.url.lower().endswith(".fit"):
             return
-        entry = {"url": resp.url, "method": resp.request.method, "status": resp.status,
-                 "content_type": ctype}
+        entry = {"url": resp.url, "method": resp.request.method, "status": resp.status, "content_type": ctype}
         if resp.request.post_data and not SECRET.search(resp.request.post_data or ""):
             entry["post_data"] = resp.request.post_data[:500]
         try:
@@ -111,7 +122,9 @@ def discover(ctx, name: str, login_url: str, email: str, password: str,
             links = page.eval_on_selector_all(
                 "a[href], [onclick], form[action]",
                 "els => els.map(e => ({tag: e.tagName, text: (e.innerText||e.title||'').trim().slice(0,60),"
-                " href: e.getAttribute('href'), onclick: e.getAttribute('onclick'), action: e.getAttribute('action')}))")
+                " href: e.getAttribute('href'), onclick: e.getAttribute('onclick'),"
+                " action: e.getAttribute('action')}))",
+            )
             found.append({"page": page.url, "links": links[:300]})
             for text in click_texts:
                 loc = page.get_by_text(text, exact=False)

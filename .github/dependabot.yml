@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directories:
+      - /
+      - /myzone_intervals_sync
+      - /trainerroad_dropbox_intervals/app
+    schedule:
+      interval: monthly
+    groups:
+      dev-tools:
+        patterns: ["pytest", "ruff", "mypy", "types-*", "PyYAML"]
+    ignore:
+      # Playwright must match the Docker base image tag; bump both together by hand.
+      - dependency-name: playwright
+
+  - package-ecosystem: docker
+    directories:
+      - /myzone_intervals_sync
+      - /trainerroad_dropbox_intervals
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: mcr.microsoft.com/playwright/python

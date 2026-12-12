@@ -10,6 +10,7 @@ The API only returns upcoming classes, so every fetch is cached in /data. Past d
 cache, or, before the cache existed, the same weekday's classes from the nearest week we
 know about (classes repeat weekly), marked as estimated.
 """
+
 from __future__ import annotations
 
 import json
@@ -25,10 +26,13 @@ import requests
 log = logging.getLogger(__name__)
 API = "https://mobile-app-back.davidlloyd.co.uk"
 PORT_SOLENT = 53
-HEADERS = {"Accept": "application/json", "Origin": "https://www.davidlloyd.co.uk",
-           "Referer": "https://www.davidlloyd.co.uk/",
-           "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                         "Chrome/131.0.0.0 Safari/537.36"}
+HEADERS = {
+    "Accept": "application/json",
+    "Origin": "https://www.davidlloyd.co.uk",
+    "Referer": "https://www.davidlloyd.co.uk/",
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36",
+}
 
 
 @dataclass
@@ -56,8 +60,9 @@ class Timetable:
         self.zone = ZoneInfo(tz)
 
     @classmethod
-    def load(cls, path: Path, club: int = PORT_SOLENT, tz: str = "Europe/London",
-             http: requests.Session | None = None) -> "Timetable":
+    def load(
+        cls, path: Path, club: int = PORT_SOLENT, tz: str = "Europe/London", http: requests.Session | None = None
+    ) -> Timetable:
         cache: dict[str, list[dict]] = json.loads(path.read_text()) if path.exists() else {}
         try:
             http = http or requests.Session()
@@ -75,10 +80,15 @@ class Timetable:
                     continue
                 if 0 <= int(s.get("minAge") or -1) < 14:
                     continue  # children's and family sessions
-                fresh.setdefault(s["date"], []).append({
-                    "start": s["startTime"], "minutes": int(s.get("duration") or 0), "name": s["name"],
-                    "instructors": s.get("instructorNames") or [],
-                    "type": types.get(s.get("classTypeId"), "")})
+                fresh.setdefault(s["date"], []).append(
+                    {
+                        "start": s["startTime"],
+                        "minutes": int(s.get("duration") or 0),
+                        "name": s["name"],
+                        "instructors": s.get("instructorNames") or [],
+                        "type": types.get(s.get("classTypeId"), ""),
+                    }
+                )
             cache.update(fresh)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(cache))
@@ -154,7 +164,9 @@ def _is_generic(title: str) -> bool:
     return not words or words <= GENERIC | {"morning", "afternoon", "evening", "lunch", "night"}
 
 
-def split(start: datetime, end: datetime, title: str, classes: list[ClassSlot]) -> list[tuple[datetime, datetime, ClassSlot | None]]:
+def split(
+    start: datetime, end: datetime, title: str, classes: list[ClassSlot]
+) -> list[tuple[datetime, datetime, ClassSlot | None]]:
     """Split a Myzone session [start, end) into classes it covers.
 
     Picks classes at least half inside the session (and 10+ minutes of it), preferring the ones
@@ -182,7 +194,7 @@ def split(start: datetime, end: datetime, title: str, classes: list[ClassSlot]) 
         # One class, or a title that names a single thing: keep the session whole.
         best = named[0] if len(named) == 1 else (chosen[0] if len(chosen) == 1 else None)
         return [(start, end, best)]
-    segs = []
+    segs: list[tuple[datetime, datetime, ClassSlot | None]] = []
     for i, c in enumerate(chosen):
         s = start if i == 0 else c.start
         e = chosen[i + 1].start if i + 1 < len(chosen) else end

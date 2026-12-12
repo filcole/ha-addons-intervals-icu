@@ -1,13 +1,13 @@
 """Entry point: discovery mode, or a sync every poll_interval_minutes."""
+
 from __future__ import annotations
 
 import logging
 import sys
 import time
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-from contextlib import nullcontext
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from . import browser, myzone, stages
 from .config import Config
@@ -20,13 +20,29 @@ log = logging.getLogger("myzone_sync")
 
 def run_discovery(cfg: Config) -> None:
     out = Path(cfg.share_dir) / "discovery"
-    jobs = []
+    jobs: list[tuple] = []
     if cfg.myzone_email:
-        jobs.append(("myzone", myzone.LOGIN_URL, cfg.myzone_email, cfg.myzone_password,
-                     myzone.DISCOVERY_PAGES, myzone.DISCOVERY_CLICKS))
+        jobs.append(
+            (
+                "myzone",
+                myzone.LOGIN_URL,
+                cfg.myzone_email,
+                cfg.myzone_password,
+                myzone.DISCOVERY_PAGES,
+                myzone.DISCOVERY_CLICKS,
+            )
+        )
     if cfg.stages_email:
-        jobs.append(("stages", stages.LOGIN_URL, cfg.stages_email, cfg.stages_password,
-                     stages.DISCOVERY_PAGES, ("Workouts", "History")))
+        jobs.append(
+            (
+                "stages",
+                stages.LOGIN_URL,
+                cfg.stages_email,
+                cfg.stages_password,
+                stages.DISCOVERY_PAGES,
+                ("Workouts", "History"),
+            )
+        )
     with browser.browser(Path(cfg.data_dir) / "browser-state.json") as ctx:
         for name, url, email, password, pages, clicks in jobs:
             log.info("Discovery for %s: starting", name)
@@ -54,8 +70,7 @@ def main() -> None:
     # stdout, line by line, replacing any handler set up earlier.
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    logging.basicConfig(level=getattr(logging, cfg.log_level.upper(), logging.INFO),
-                        handlers=[handler], force=True)
+    logging.basicConfig(level=getattr(logging, cfg.log_level.upper(), logging.INFO), handlers=[handler], force=True)
     log.info("Myzone to intervals.icu sync version %s starting (discovery=%s)", _version(), cfg.discovery)
     if cfg.discovery:
         run_discovery(cfg)
@@ -65,14 +80,21 @@ def main() -> None:
         while True:
             time.sleep(3600)
     icu = Intervals(cfg.intervals_athlete_id, cfg.intervals_api_key)
-    log.info("Sync mode: dry_run=%s, backfill_from=%s, recheck_days=%s, every %s min",
-             cfg.dry_run, cfg.backfill_from or f"{cfg.backfill_days} days ago", cfg.recheck_days,
-             cfg.poll_interval_minutes)
+    log.info(
+        "Sync mode: dry_run=%s, backfill_from=%s, recheck_days=%s, every %s min",
+        cfg.dry_run,
+        cfg.backfill_from or f"{cfg.backfill_days} days ago",
+        cfg.recheck_days,
+        cfg.poll_interval_minutes,
+    )
     while True:
         wait = quiet_wait(cfg.quiet_hours, datetime.now(ZoneInfo(cfg.timezone)))
         if wait:
-            log.info("Quiet hours (%s): next run at %s", cfg.quiet_hours,
-                     (datetime.now(ZoneInfo(cfg.timezone)) + wait).strftime("%H:%M"))
+            log.info(
+                "Quiet hours (%s): next run at %s",
+                cfg.quiet_hours,
+                (datetime.now(ZoneInfo(cfg.timezone)) + wait).strftime("%H:%M"),
+            )
             time.sleep(wait.total_seconds())
         try:
             with browser.browser(Path(cfg.data_dir) / "browser-state.json") as ctx:

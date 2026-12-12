@@ -11,10 +11,11 @@ Rules agreed with Phil:
 - A session only Myzone has is created in intervals.icu (with the Stages ride data if
   Stages has a ride at that time).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from .model import Activity, HrSession, RideFile
 
@@ -24,7 +25,7 @@ MIN_GAP_SAMPLES = 10
 
 
 def _aware(d: datetime) -> datetime:
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
 
 
 def overlap_ratio(a_start: datetime, a_end: datetime, b_start: datetime, b_end: datetime) -> float:
@@ -44,7 +45,7 @@ def best_match(start: datetime, end: datetime, items: list, min_overlap: float =
 
 @dataclass
 class Action:
-    kind: str                  # add_hr | add_hr_manual | upload_ride | upload_hr_only | skip
+    kind: str  # add_hr | add_hr_manual | upload_ride | upload_hr_only | skip
     reason: str
     session: HrSession | None = None
     activity: Activity | None = None
@@ -54,9 +55,11 @@ class Action:
     def changes(self) -> str:
         """What the name and type end up as in intervals.icu."""
         from .fitwriter import icu_label, sport_for_session
+
         if self.kind == "skip":
             return ""
         if self.kind == "upload_hr_only":
+            assert self.session is not None
             return f'new: name "{self.session.activity}", type {icu_label(*sport_for_session(self.session))}'
         a = self.activity
         if a:
@@ -64,7 +67,9 @@ class Action:
         return "new: Stages ride, name and type from the Stages FIT"
 
     def describe(self) -> str:
-        when = (self.session or self.ride or self.activity).start.strftime("%a %d %b %H:%M")
+        item = self.session or self.ride or self.activity
+        assert item is not None
+        when = item.start.strftime("%a %d %b %H:%M")
         what = self.session.activity if self.session else "Stages ride"
         target = f" -> {self.activity.id}" if self.activity else ""
         ch = self.changes()
@@ -81,8 +86,9 @@ def clip(s: HrSession, start: datetime, end: datetime) -> HrSession:
     """The part of a Myzone session between start and end, re-based to start."""
     shift = int((start - s.start).total_seconds())
     hr = [(t - shift, bpm) for t, bpm in s.hr if 0 <= t - shift <= (end - start).total_seconds()]
-    return HrSession(f"{s.source_id}@{start:%H%M}", start, int((end - start).total_seconds()),
-                     s.activity, hr, s.activity_type)
+    return HrSession(
+        f"{s.source_id}@{start:%H%M}", start, int((end - start).total_seconds()), s.activity, hr, s.activity_type
+    )
 
 
 def _for_activity(s: HrSession, act: Activity, ride: RideFile | None) -> Action:
@@ -93,8 +99,9 @@ def _for_activity(s: HrSession, act: Activity, ride: RideFile | None) -> Action:
     if act.has_streams:
         return Action("add_hr", "activity has no HR; adding Myzone HR only", s, act)
     if act.is_manual:
-        return Action("add_hr_manual", "manual entry (e.g. Hevy) has no HR; adding Myzone HR",
-                      clip(s, act.start, act.end), act)
+        return Action(
+            "add_hr_manual", "manual entry (e.g. Hevy) has no HR; adding Myzone HR", clip(s, act.start, act.end), act
+        )
     return Action("skip", f"{act.source or 'existing'} activity has no data streams to add HR to", s, act)
 
 
@@ -104,6 +111,7 @@ def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this sessi
     if timetable is None:
         return [Action("upload_hr_only", why, s)]
     from . import timetable as tt
+
     segs = tt.split(s.start, s.end, s.activity, timetable.classes_on(s.start.date()))
     if len(segs) == 1:
         c = segs[0][2]
@@ -119,11 +127,12 @@ def _myzone_only(s: HrSession, timetable, why: str = "only Myzone has this sessi
         return [Action("upload_hr_only", why + note, s)]
     out = []
     for start, end, c in segs:
-        part = clip(s, start, end)
-        part.activity = tt.part_for(s.activity, c) or c.label
-        part.activity_type = c.class_type or c.name
+        assert c is not None  # a split always has a class per segment
+        piece = clip(s, start, end)
+        piece.activity = tt.part_for(s.activity, c) or c.label
+        piece.activity_type = c.class_type or c.name
         est = " (estimated timetable)" if c.estimated else ""
-        out.append(Action("upload_hr_only", f"{why}; split by timetable into {len(segs)} classes{est}", part))
+        out.append(Action("upload_hr_only", f"{why}; split by timetable into {len(segs)} classes{est}", piece))
     return out
 
 
@@ -142,14 +151,14 @@ def gaps(start: datetime, end: datetime, covered: list[tuple[datetime, datetime]
 def _leftover_title(title: str, names: list[str]) -> str:
     """Drop the title parts that name an activity already matched; the rest names the gap."""
     from . import timetable as tt
+
     taken = set().union(*[tt._words(n) for n in names if n]) if names else set()
     parts = tt.title_parts(title)
     rest = [p for p in parts if not (tt._words(p) & taken)]
     return ", ".join(rest) if rest and len(rest) < len(parts) else title
 
 
-def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity],
-         timetable=None) -> list[Action]:
+def plan(sessions: list[HrSession], rides: list[RideFile], activities: list[Activity], timetable=None) -> list[Action]:
     actions: list[Action] = []
     used_rides: set[str] = set()
 

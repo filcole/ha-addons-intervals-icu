@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+- Removed `startup`/`boot` from config.yaml (they were the defaults; flagged by the HA add-on linter).
+- Code formatting and lint fixes from adding CI checks; no change in behaviour.
+
 ## 0.3.2
 - Dropbox long-poll gateway timeouts (502/503/504) are now a quiet retry instead of an error with a traceback; long-poll wait cut to 300 s.
 

@@ -1,16 +1,20 @@
 """Remember what has been done, so nothing is uploaded or changed twice."""
+
 from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 
 class State:
     def __init__(self, path: str):
         self.path = Path(path)
-        self.data = json.loads(self.path.read_text()) if self.path.exists() else {"done": {}, "schema": 2}
+        self.data: dict[str, Any] = {"done": {}, "schema": 2}
+        if self.path.exists():
+            self.data = json.loads(self.path.read_text())
         if self.data.get("schema", 1) < 2:
             # Before 0.7.1 dry runs saved their skips. Nothing has run live yet, so drop them
             # (skips are re-checked every run anyway) and save the cleaned file.
@@ -22,7 +26,7 @@ class State:
         return key in self.data["done"]
 
     def record(self, key: str, **info) -> None:
-        self.data["done"][key] = {"at": datetime.now(timezone.utc).isoformat(), **info}
+        self.data["done"][key] = {"at": datetime.now(UTC).isoformat(), **info}
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

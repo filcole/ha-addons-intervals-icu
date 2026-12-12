@@ -7,6 +7,7 @@ After signing in (session cookie), two calls give everything:
     JSON list of moves with "sStart" and "activityType" (e.g. "Indoor Cycling"), used to pick
     the sport for sessions that only Myzone has.
 """
+
 from __future__ import annotations
 
 import json
@@ -27,8 +28,7 @@ def _signed_in(ctx) -> bool:
     """Signed in only if the move calendar comes back as JSON with a list of days."""
     today = date.today()
     try:
-        r = ctx.request.get(f"{BASE}/sessioncalls/movecalendar/?year={today.year}&month={today.month}",
-                            max_redirects=0)
+        r = ctx.request.get(f"{BASE}/sessioncalls/movecalendar/?year={today.year}&month={today.month}", max_redirects=0)
         return r.ok and isinstance(json.loads(r.text()).get("data"), list)
     except Exception:
         return False
@@ -54,8 +54,9 @@ def sign_in(ctx, email: str, password: str, force: bool = False) -> None:
     log.info("Myzone: signed in")
 
 
-def fetch_sessions(ctx, oldest: date, newest: date, email: str = "", password: str = "",
-                   tz: str = "Europe/London") -> list[HrSession]:
+def fetch_sessions(
+    ctx, oldest: date, newest: date, email: str = "", password: str = "", tz: str = "Europe/London"
+) -> list[HrSession]:
     sign_in(ctx, email, password)
     q = {"start": oldest.isoformat(), "end": newest.isoformat()}
     for attempt in (1, 2):
@@ -70,9 +71,15 @@ def fetch_sessions(ctx, oldest: date, newest: date, email: str = "", password: s
             break
         # Myzone lists moves but the CSV has none (or isn't a CSV): the session cookie has
         # gone stale for the CSV download. Sign in afresh and try once more.
-        log.warning("Myzone: CSV for %s..%s gave no sessions but %d moves are listed "
-                    "(%d bytes, %s, starts %r)", oldest, newest, listed, len(text),
-                    csv.headers.get("content-type", "?"), text[:40])
+        log.warning(
+            "Myzone: CSV for %s..%s gave no sessions but %d moves are listed (%d bytes, %s, starts %r)",
+            oldest,
+            newest,
+            listed,
+            len(text),
+            csv.headers.get("content-type", "?"),
+            text[:40],
+        )
         if attempt == 1:
             sign_in(ctx, email, password, force=True)
     else:

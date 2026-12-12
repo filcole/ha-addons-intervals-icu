@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.6
+- Removed `startup`/`boot` from config.yaml (they were the defaults; flagged by the HA add-on linter).
+- Fix: an intervals.icu start time with no zone and no local zone crashed (`timezone` was not imported).
+- Code tidy-up from adding lint, formatting and type checks; no change in behaviour.
+
 ## 0.8.5
 - Days or months with no Myzone sessions (empty CSV, empty or odd JSON) are handled quietly.
 - Each month of the backfill is fetched on its own: one failing month is logged and retried
