@@ -4,8 +4,9 @@
   python tools/check_addons.py --base origin/main   # also: version bumped where files changed
 
 Home Assistant only rebuilds an add-on when its version changes, so any change to an
-add-on's files (other than Markdown docs) must bump `version` in its config.yaml, and the
-new version needs a CHANGELOG.md entry.
+add-on's files must bump `version` in its config.yaml, and the new version needs a
+CHANGELOG.md entry. Two exceptions: Markdown docs (no rebuild needed), and changes that only
+touch requirements*.txt (e.g. Dependabot): those ride along with the add-on's next release.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 # Changes to these don't need a rebuild, so don't need a version bump.
 NO_BUMP_SUFFIXES = (".md",)
+# A change to only these (dependency updates) doesn't need its own release either.
+DEPS_ONLY = re.compile(r"(^|/)requirements[^/]*\.txt$")
 
 
 def addons() -> list[Path]:
@@ -62,6 +65,9 @@ def check_bump(d: Path, base: str) -> list[str]:
         if not f.endswith(NO_BUMP_SUFFIXES)
     ]
     if not changed:
+        return []
+    if all(DEPS_ONLY.search(f) for f in changed):
+        print(f"{d.name}: dependency-only change ({', '.join(changed)}); no version bump needed")
         return []
     try:
         old = yaml.safe_load(_git("show", f"{base}:{d.name}/config.yaml")).get("version")

@@ -9,15 +9,14 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: pip
-    directories:
-      - /
-      - /myzone_intervals_sync
-      - /trainerroad_dropbox_intervals/app
+    # requirements-dev.txt includes both add-ons' requirements (-r), so the root covers
+    # everything in one PR. Listing the add-on folders too gave duplicate PRs.
+    directory: /
     schedule:
       interval: monthly
     groups:
-      dev-tools:
-        patterns: ["pytest", "ruff", "mypy", "types-*", "PyYAML"]
+      python:
+        patterns: ["*"]
     ignore:
       # Playwright must match the Docker base image tag; bump both together by hand.
       - dependency-name: playwright

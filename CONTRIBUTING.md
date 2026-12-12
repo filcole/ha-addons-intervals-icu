@@ -7,7 +7,7 @@ and a PR can only merge once every CI check passes.
 
 1. Branch from the latest `main` (for example `feature/stages-retry` or `fix/empty-csv`).
 2. Make the change, with tests.
-3. If you changed anything in an add-on folder other than Markdown docs, **bump its version**
+3. If you changed anything in an add-on folder other than Markdown docs or requirements files, **bump its version**
    in `config.yaml` and add a `## X.Y.Z` entry at the top of its `CHANGELOG.md`.
    Home Assistant only rebuilds an add-on when its version changes.
 4. Run the checks locally (below), push the branch and open a PR. Fill in the template.
@@ -44,6 +44,7 @@ python tools/check_addons.py --base origin/main   # version bump + CHANGELOG
   or `state.json`. Test fixtures under `tests/**/data/` must be synthetic.
 - The sync never deletes intervals.icu activities. Updates are file uploads onto the existing
   activity, keeping its id, name, RPE, gear and comments.
-- Dependabot opens monthly PRs for GitHub Actions, pip and Docker. A Dependabot PR that touches
-  an add-on folder also needs a version bump before it can merge. Playwright is pinned to the
-  Docker base image tag and is updated by hand, both together.
+- Dependabot opens monthly grouped PRs for GitHub Actions, pip and Docker. A change that only
+  touches `requirements*.txt` needs no version bump: it is picked up when the add-on's next
+  version is released. A Dockerfile change (base image) still needs a bump. Playwright is
+  pinned to the Docker base image tag and is updated by hand, both together.
