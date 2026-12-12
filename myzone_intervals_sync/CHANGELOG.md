@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.2
+- Logs its version at startup.
+
 ## 0.2.1
 - Stages Cloud address fixed (stagescloud.com, no www); page loads retry; one site failing in discovery no longer stops the other.
 

@@ -33,10 +33,21 @@ def run_discovery(cfg: Config) -> None:
     log.info("Discovery finished. Send the files in %s (Samba 'share' folder) to Claude.", out)
 
 
+def _version() -> str:
+    try:
+        for line in (Path(__file__).resolve().parents[1] / "config.yaml").read_text().splitlines():
+            if line.startswith("version:"):
+                return line.split(":", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return "unknown"
+
+
 def main() -> None:
     cfg = Config.load()
     logging.basicConfig(level=cfg.log_level.upper(),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    log.info("Myzone to intervals.icu sync version %s starting (discovery=%s)", _version(), cfg.discovery)
     if cfg.discovery:
         run_discovery(cfg)
         log.info("Turn discovery off and restart the add-on to start syncing.")
