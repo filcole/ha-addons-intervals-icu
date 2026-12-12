@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+- Class types agreed with Phil: Meditation and Sound Bath -> Other, Aqua -> Swim,
+  Gym Floor Thirty -> WeightTraining (Zumba/Dance stay Workout).
+
 ## 0.8.0
 - One-off backfill from `backfill_from` (default 2026-01-01), fetched from Myzone a month at a
   time. Once a live run completes it, it is remembered and each later run only re-checks the

@@ -491,3 +491,11 @@ def test_rename_in_myzone_updates_created_workout(tmp_path, monkeypatch):
     title[0] = "Pilates"  # after 48 h a rename is no longer followed
     sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=60))
     assert icu.calls == []
+
+
+def test_agreed_class_types():
+    lab = lambda n: fitwriter.icu_label(*fitwriter.sport_for(n))
+    assert lab("Meditation") == "Other" and lab("SPIRIT & Sound Bath") == "Other"
+    assert lab("SPIRIT Breathwork") == "Yoga" and lab("Aqua") == "Swim"
+    assert lab("Gym Floor Thirty") == "WeightTraining" and lab("Zumba®") == "Workout"
+    assert fitwriter.hr_only_fit(sess(label="Meditation"))  # FIT writes with the meditation sport

@@ -19,6 +19,10 @@ from .model import HrSession
 
 # Myzone activity label (lower case, substring) -> FIT sport / sub-sport
 SPORTS = [
+    ("meditation", Sport.MEDITATION, SubSport.GENERIC),
+    ("sound bath", Sport.MEDITATION, SubSport.GENERIC),
+    ("aqua", Sport.SWIMMING, SubSport.GENERIC),
+    ("gym floor", Sport.TRAINING, SubSport.STRENGTH_TRAINING),
     ("indoor cycling", Sport.CYCLING, SubSport.INDOOR_CYCLING),
     ("rhythm", Sport.CYCLING, SubSport.INDOOR_CYCLING),
     ("cycl", Sport.CYCLING, SubSport.INDOOR_CYCLING),
@@ -153,6 +157,7 @@ ICU_TYPES = {
     (Sport.ROWING, None): "Rowing",
     (Sport.RUNNING, None): "Run",
     (Sport.SWIMMING, None): "Swim",
+    (Sport.MEDITATION, None): "Other",
 }
 
 
