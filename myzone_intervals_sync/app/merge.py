@@ -53,6 +53,7 @@ class Action:
     activity: Activity | None = None
     ride: RideFile | None = None
     created_id: str | None = None
+    origin: HrSession | None = None  # the whole Myzone session this decision came from
     tags: list[str] = field(
         default_factory=list
     )  # for add_tag  # set by sync.apply when a new intervals.icu activity is made
@@ -432,4 +433,8 @@ def plan(
         if act and not act.is_strava_stub:
             continue  # already in intervals.icu; nothing to add without Myzone HR
         actions.append(Action("upload_ride", "Stages ride with no Myzone session", None, act, r))
+    by_id = {s.source_id: s for s in sessions}
+    for a in actions:
+        if a.session is not None:
+            a.origin = by_id.get(a.session.source_id.split("@")[0])
     return actions

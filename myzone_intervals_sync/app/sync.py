@@ -106,14 +106,42 @@ def apply(icu: Intervals, ctx, a: Action) -> str:
     return "skipped"
 
 
-def _write_report(cfg: Config, actions: list[Action]) -> None:
+def session_header(s: HrSession) -> str:
+    """The original Myzone session, as a heading for the decisions made about it."""
+    from zoneinfo import ZoneInfo
+
+    uk = ZoneInfo("Europe/London")
+    a, b = s.start.astimezone(uk), s.end.astimezone(uk)
+    bpm = [v for _, v in s.hr]
+    hr = f"avg HR {round(sum(bpm) / len(bpm))}, max {max(bpm)}" if bpm else "no HR"
+    kind = f" [{s.activity_type}]" if s.activity_type else ""
+    return f'MYZONE {a:%a %d %b %H:%M}-{b:%H:%M} "{s.activity}"{kind}: {s.duration_s // 60} min, {hr}'
+
+
+def _report_lines(cfg: Config, actions: list[Action], results: dict[int, str] | None = None) -> list[str]:
+    """Each Myzone session as a heading, with what happens to it indented underneath."""
+    lines: list[str] = []
+    last = None
+    for a in actions:
+        if a.origin is not None and a.origin is not last:
+            lines.append(session_header(a.origin))
+        last = a.origin
+        verb = "SKIP " if a.kind == "skip" else ("WOULD" if cfg.dry_run else "DONE ")
+        line = f"{verb} {a.describe()}"
+        if results and id(a) in results:
+            line += f": {results[id(a)]}"
+        lines.append(("    " if a.origin is not None else "") + line)
+    return lines
+
+
+def _write_report(cfg: Config, actions: list[Action], results: dict[int, str] | None = None) -> None:
     """Also save the plan as a text file (share/myzone_sync/last_run.txt), easy to read or send."""
     try:
         path = Path(cfg.share_dir) / "last_run.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
         mode = "DRY RUN (nothing changed)" if cfg.dry_run else "LIVE"
         lines = [f"{datetime.now():%Y-%m-%d %H:%M} {mode}: {len(actions)} actions"]
-        lines += [("WOULD " if cfg.dry_run and a.kind != "skip" else "") + a.describe() for a in actions]
+        lines += _report_lines(cfg, actions, results)
         path.write_text("\n".join(lines) + "\n")
     except OSError as e:
         log.warning("Could not write the run report: %s", e)
@@ -256,18 +284,25 @@ def run_once(
             )
             continue
         actions.append(a)
+    results: dict[int, str] = {}
+    last = None
     for a in actions:
+        if a.origin is not None and a.origin is not last:
+            log.info("%s", session_header(a.origin))
+        last = a.origin
+        pad = "    " if a.origin is not None else ""
         if a.kind == "skip":
-            log.info("SKIP  %s", a.describe())
+            log.info("%sSKIP  %s", pad, a.describe())
             if not cfg.dry_run:  # a dry run never writes state
                 state.record(_key(a), result="skipped", reason=a.reason)
             continue
         if cfg.dry_run:
-            log.info("WOULD %s", a.describe())
+            log.info("%sWOULD %s", pad, a.describe())
             continue
         try:
             result = apply(icu, ctx, a)
-            log.info("DONE  %s: %s", a.describe(), result)
+            results[id(a)] = result
+            log.info("%sDONE  %s: %s", pad, a.describe(), result)
             extra = {}
             if a.created_id and a.session:
                 from .fitwriter import icu_fields, sport_for_session
@@ -279,7 +314,8 @@ def run_once(
                 }
             state.record(_key(a), result=result, **extra)
         except Exception:
-            log.exception("FAILED %s", a.describe())
+            results[id(a)] = "FAILED"
+            log.exception("%sFAILED %s", pad, a.describe())
     if not cfg.dry_run:
         if backfill and ok:
             state.data["backfilled_from"] = oldest.isoformat()
@@ -287,6 +323,6 @@ def run_once(
                 "Backfill from %s complete; from now on each run checks the last %d days", oldest, cfg.recheck_days
             )
         state.save()
-    _write_report(cfg, actions)
+    _write_report(cfg, actions, results)
     log.info("Sync pass done: %d actions. Next run in %d minutes.", len(actions), cfg.poll_interval_minutes)
     return actions

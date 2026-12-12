@@ -1029,3 +1029,24 @@ def test_walks_and_outdoor_runs():
     s = sess(label="2min sprint")
     s.activity_type = "Holistic"  # a timetable guess never beats a keyword in the title
     assert fitwriter.icu_label(*fitwriter.sport_for_session(s)) == "Run"
+
+
+def test_report_shows_each_myzone_session_with_decisions_indented(tmp_path):
+    t0 = datetime(2026, 1, 8, 17, 56, tzinfo=UTC)
+    s = _hr_session(
+        "m",
+        t0,
+        [(90, 150), (4, 90), (66, 130), (34, 140)],
+        "Hyroxness (Gary), BodyPump (Yuliya), Wattbike Trainerroad 30m Endurance",
+    )
+    s.activity_type = "Gym Workout"
+    wattbike = Activity(
+        "i9", t0 + timedelta(minutes=160), 34 * 60, "VirtualRide", "UPLOAD", None, True, True, "Endurance"
+    )
+    out = merge.plan([s], [], [wattbike], _tt_jan(), z2=120)
+    assert all(a.origin is s for a in out)
+    lines = sync._report_lines(_cfg(tmp_path, dry_run=True), out)
+    assert lines[0].startswith('MYZONE Thu 08 Jan 17:56-21:10 "Hyroxness (Gary), BodyPump (Yuliya), Wattbike')
+    assert "[Gym Workout]: 194 min, avg HR 140, max 150" in lines[0]
+    assert len(lines) == 4 and all(x.startswith("    ") for x in lines[1:])
+    assert lines[1].startswith("    SKIP ") and lines[2].startswith("    WOULD Thu 08 Jan 17:56-19:30 Hyroxness")
