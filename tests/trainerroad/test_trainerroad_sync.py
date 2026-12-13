@@ -192,3 +192,9 @@ def test_sigterm_exits_cleanly():
     assert p.stdout is not None and p.stdout.readline().strip() == "ready"
     p.send_signal(signal.SIGTERM)
     assert p.wait(timeout=10) == 0
+
+
+def test_version_from_config():
+    cfg = Path(__file__).resolve().parents[2] / "trainerroad_dropbox_intervals" / "config.yaml"
+    expected = next(line for line in cfg.read_text().splitlines() if line.startswith("version:"))
+    assert sync.version() == expected.split(":", 1)[1].strip().strip('"')
