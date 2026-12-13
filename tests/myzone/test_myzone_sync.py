@@ -1374,3 +1374,56 @@ def test_failed_change_is_retried_then_given_up(tmp_path, monkeypatch):
             assert not any(k.startswith("myzone:") and "i3" in k for k in saved.data["done"])
     assert any("gave up" in v.get("result", "") for v in saved.data["done"].values())
     assert "retry_from" not in saved.data
+
+
+def test_on_demand_run_skips_the_settle(tmp_path, monkeypatch):
+    from app import myzone
+    from app.state import State
+
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess(label="Blaze"), sess("m2", label="Move")])
+    cfg = _cfg(tmp_path, dry_run=True)
+    just_ended = sess().end + timedelta(minutes=5)
+    out = sync.run_once(cfg, WindowIcu(), None, State(cfg.state_file), today=T0.date(), now=just_ended)
+    assert out == []  # scheduled run: 3 h settle
+    out = sync.run_once(
+        cfg, WindowIcu(), None, State(cfg.state_file), today=T0.date(), now=just_ended, settle=timedelta(0)
+    )
+    assert [a.session.activity for a in out] == ["Blaze"]  # the unnamed one still waits for a name
+    out = sync.run_once(
+        cfg, WindowIcu(), None, State(cfg.state_file), today=T0.date(), now=just_ended, settle=timedelta(minutes=10)
+    )
+    assert out == []
+
+
+def test_parse_on_demand_request():
+    from app.main import parse_request
+
+    assert parse_request(b"") is None and parse_request(b"  \n") is None
+    assert parse_request(b'"sync"').settle == timedelta(0)
+    assert parse_request(b"sync\n").settle == timedelta(0)
+    assert parse_request(b'{"settle_minutes": 20}').settle == timedelta(minutes=20)
+    assert parse_request(b'{"settle_minutes": "x"}').settle == timedelta(0)
+    assert parse_request(b"{}").settle == timedelta(0)
+
+
+def test_triggers_read_from_a_pipe_and_coalesce():
+    import os
+    import time
+
+    from app.main import Triggers
+
+    r, w = os.pipe()
+    t = Triggers(r)
+    t.start()
+    assert t.wait(0.05) is None
+    os.write(w, b'{"settle_minutes": 30}')
+    first = t.wait(2)
+    assert first is not None and first.settle == timedelta(minutes=30)
+    os.write(w, b'{"settle_minutes": 30}')
+    time.sleep(0.1)  # arrives while a sync is running
+    os.write(w, b'"sync"')
+    time.sleep(0.1)
+    req = t.wait(1)
+    assert req is not None and req.settle == timedelta(0)  # two requests, one run, shortest settle
+    assert t.wait(0.05) is None
+    os.close(w)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+- On-demand sync from Home Assistant: the add-on now listens on stdin, so an automation or
+  script can start a sync straight away with the `hassio.addon_stdin` action instead of waiting
+  for the next hourly run. An on-demand run skips the 3-hour settle (or waits only
+  `settle_minutes`, if given) and also runs during quiet hours. Sessions still carrying
+  Myzone's default title keep waiting for a name as before. See DOCS.md for examples.
+
 ## 0.9.9
 Fixes from the first live run:
 - Manual and Hevy entries have no file to upload onto (intervals.icu: "Activity has no original

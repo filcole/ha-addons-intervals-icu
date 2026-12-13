@@ -24,6 +24,11 @@ SETTLE = timedelta(hours=3)
 RENAME_WINDOW = timedelta(hours=48)
 
 
+def _span(t: timedelta) -> str:
+    m = int(t.total_seconds() // 60)
+    return f"{m // 60} h" if m and m % 60 == 0 else f"{m} min"
+
+
 def _key(a: Action) -> str:
     if a.kind == "add_tag" and a.activity:
         return f"tag:{a.activity.id}:{','.join(a.tags)}"
@@ -228,8 +233,16 @@ def _follow_rename(cfg: Config, icu: Intervals, state: State, a: Action, now: da
 
 
 def run_once(
-    cfg: Config, icu: Intervals, ctx, state: State, today: date | None = None, now: datetime | None = None
+    cfg: Config,
+    icu: Intervals,
+    ctx,
+    state: State,
+    today: date | None = None,
+    now: datetime | None = None,
+    settle: timedelta = SETTLE,
 ) -> list[Action]:
+    """One sync pass. settle: how long after a session ends before it is acted on (SETTLE for
+    scheduled runs; an on-demand run from Home Assistant usually passes 0)."""
     from .timetable import _is_generic
 
     today = today or date.today()
@@ -254,14 +267,18 @@ def run_once(
         except Exception:
             ok = False
             log.exception("Could not read Stages Cloud; carrying on without it")
-    cutoff = now - SETTLE
+    cutoff = now - settle
     # A session still called "Move"/"Workout" etc. may be named later: give it the full window.
     waiting: list[HrSession | RideFile] = [
         s for s in sessions if s.end > cutoff or (_is_generic(s.activity) and s.end > now - RENAME_WINDOW)
     ]
     waiting += [r for r in rides if r.end > cutoff]
     if waiting:
-        log.info("Leaving %d recent session(s) for a later run (3 h settle; 48 h if still unnamed)", len(waiting))
+        log.info(
+            "Leaving %d recent session(s) for a later run (%s settle; 48 h if still unnamed)",
+            len(waiting),
+            _span(settle),
+        )
     sessions = [s for s in sessions if s not in waiting]
     rides = [r for r in rides if r.end <= cutoff]
     activities = icu.activities(oldest - timedelta(days=1), today + timedelta(days=1))

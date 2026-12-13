@@ -42,6 +42,47 @@ title names the class (a "PT - Tom" session is never renamed to whatever class w
 
 Discovery mode is only needed if Myzone or Stages Cloud change their websites.
 
+## Sync now (from an automation)
+
+Scheduled runs happen every `poll_interval_minutes` and leave a session alone until 3 hours
+after it ends, so watch uploads (Coros, Strava, Stages) have arrived first. To sync straight
+away, send anything to the add-on's input with the `hassio.addon_stdin` action:
+
+```yaml
+action: hassio.addon_stdin
+data:
+  addon: xxxxxxxx_myzone_intervals_sync   # the add-on's slug, from its page URL in Settings > Add-ons
+  input: sync
+```
+
+An on-demand run:
+
+- acts on every session that has ended, with no 3-hour wait. Give
+  `input: {"settle_minutes": 20}` to still skip sessions that ended in the last 20 minutes
+  (for example to give the watch time to upload);
+- runs even during `quiet_hours`, and restarts the hourly timer;
+- still leaves sessions with Myzone's default title ("Move", "Workout") waiting for a name.
+
+Because nothing waits for the watch, sync the watch first: if the Coros activity reaches
+intervals.icu after the on-demand run, the Myzone session will already have been uploaded as
+its own heart-rate-only workout. A good trigger is a button or NFC tag you use once you're home,
+or a short delay after the watch's activity appears in intervals.icu.
+
+Example automation, run from a dashboard button (an `input_button` helper):
+
+```yaml
+alias: Myzone sync now
+triggers:
+  - trigger: state
+    entity_id: input_button.myzone_sync_now
+actions:
+  - action: hassio.addon_stdin
+    data:
+      addon: xxxxxxxx_myzone_intervals_sync
+      input:
+        settle_minutes: 0
+```
+
 ## Options
 
 - `myzone_email`, `myzone_password`: myzonemoves.com login.

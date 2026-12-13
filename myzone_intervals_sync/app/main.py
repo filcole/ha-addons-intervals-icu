@@ -1,9 +1,14 @@
-"""Entry point: discovery mode, or a sync every poll_interval_minutes."""
+"""Entry point: discovery mode, or a sync every poll_interval_minutes, plus on-demand syncs
+asked for by Home Assistant through the add-on's stdin (hassio.addon_stdin)."""
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import queue
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,7 +18,7 @@ from . import browser, myzone, stages
 from .config import Config
 from .intervals import Intervals
 from .state import State
-from .sync import run_once
+from .sync import SETTLE, _span, run_once
 
 log = logging.getLogger("myzone_sync")
 
@@ -98,21 +103,101 @@ def main() -> None:
         cfg.recheck_days,
         cfg.poll_interval_minutes,
     )
+    triggers = Triggers()
+    triggers.start()
+    next_run = time.monotonic()  # first scheduled run straight away (after quiet hours)
     while True:
-        wait = quiet_wait(cfg.quiet_hours, datetime.now(ZoneInfo(cfg.timezone)))
-        if wait:
-            log.info(
-                "Quiet hours (%s): next run at %s",
-                cfg.quiet_hours,
-                (datetime.now(ZoneInfo(cfg.timezone)) + wait).strftime("%H:%M"),
-            )
-            time.sleep(wait.total_seconds())
+        request = triggers.wait(max(0.0, next_run - time.monotonic()))
+        if request is None:  # the scheduled run is due
+            wait = quiet_wait(cfg.quiet_hours, datetime.now(ZoneInfo(cfg.timezone)))
+            if wait:
+                log.info(
+                    "Quiet hours (%s): next run at %s",
+                    cfg.quiet_hours,
+                    (datetime.now(ZoneInfo(cfg.timezone)) + wait).strftime("%H:%M"),
+                )
+                next_run = time.monotonic() + wait.total_seconds()
+                continue  # an on-demand request still wakes it up
+            settle = SETTLE
+        else:  # asked for: runs even in quiet hours
+            settle = request.settle
+            log.info("On-demand sync requested from Home Assistant (settle %s)", _span(settle))
         try:
             with browser.browser(Path(cfg.data_dir) / "browser-state.json") as ctx:
-                run_once(cfg, icu, ctx, State(cfg.state_file))
+                run_once(cfg, icu, ctx, State(cfg.state_file), settle=settle)
         except Exception:  # keep the add-on alive across transient failures
             log.exception("Sync run failed")
-        time.sleep(cfg.poll_interval_minutes * 60)
+        next_run = time.monotonic() + cfg.poll_interval_minutes * 60
+
+
+class Request:
+    """An on-demand sync. settle: how long after a session ends before it is acted on."""
+
+    def __init__(self, settle: timedelta = timedelta(0)):
+        self.settle = settle
+
+    def __repr__(self) -> str:
+        return f"Request(settle={self.settle})"
+
+
+def parse_request(raw: bytes) -> Request | None:
+    """What hassio.addon_stdin sent. Any input asks for a sync now; a JSON object may set
+    settle_minutes (default 0). Blank input is ignored."""
+    text = raw.decode("utf-8", "replace").strip()
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = text
+    if isinstance(data, dict):
+        try:
+            mins = max(0, int(data.get("settle_minutes", 0)))
+        except (TypeError, ValueError):
+            log.warning("On-demand sync: ignoring settle_minutes=%r (not a number)", data.get("settle_minutes"))
+            mins = 0
+        return Request(timedelta(minutes=mins))
+    return Request()
+
+
+class Triggers:
+    """Reads stdin in a background thread. Home Assistant writes to it with the
+    hassio.addon_stdin action (config.yaml: stdin: true). Outside Home Assistant, typing a line
+    such as "sync" in the terminal does the same."""
+
+    def __init__(self, fd: int = 0):
+        self.fd = fd
+        self.q: queue.Queue[Request] = queue.Queue()
+
+    def start(self) -> None:
+        threading.Thread(target=self._read, name="stdin-triggers", daemon=True).start()
+
+    def _read(self) -> None:
+        while True:
+            try:
+                raw = os.read(self.fd, 65536)
+            except OSError:
+                return
+            if not raw:  # no stdin attached (EOF): scheduled runs only
+                return
+            req = parse_request(raw)
+            if req is not None:
+                self.q.put(req)
+
+    def wait(self, timeout: float) -> Request | None:
+        """The next on-demand request, or None once timeout seconds pass without one.
+        Requests that pile up while a sync runs become one run (the shortest settle wins)."""
+        try:
+            req = self.q.get(timeout=timeout) if timeout > 0 else self.q.get_nowait()
+        except queue.Empty:
+            return None
+        while True:
+            try:
+                more = self.q.get_nowait()
+            except queue.Empty:
+                return req
+            if more.settle < req.settle:
+                req = more
 
 
 def quiet_wait(spec: str, now: datetime) -> timedelta | None:
