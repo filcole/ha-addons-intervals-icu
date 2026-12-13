@@ -115,6 +115,19 @@ class Intervals:
         activity that has no file, e.g. a manual or Hevy entry. Nothing is deleted."""
         self._check(self.http.put(f"{BASE}/activity/{activity_id}/streams", json=streams))
 
+    def activity(self, activity_id: str) -> dict:
+        """GET /activity/{id}: the full activity, including RPE, feel and description."""
+        return self._check(self.http.get(f"{BASE}/activity/{activity_id}")).json()
+
+    def messages(self, activity_id: str) -> list:
+        """GET /activity/{id}/messages: comments on the activity."""
+        return self._check(self.http.get(f"{BASE}/activity/{activity_id}/messages")).json() or []
+
+    def delete(self, activity_id: str) -> None:
+        """DELETE /activity/{id}. Only ever called on a workout this add-on created itself, that
+        nobody has touched, once the same session has turned up from elsewhere (sync.py)."""
+        self._check(self.http.delete(f"{BASE}/activity/{activity_id}"))
+
     def replace_file(self, activity_id: str, filename: str, content: bytes) -> dict:
         """Upload a new file onto an existing activity (POST /activity/{id}/file).
         The activity keeps its id, name, RPE, gear, comments and edited intervals."""

@@ -13,7 +13,7 @@
 - [ ] Tests added or updated for the change
 - [ ] `ruff check .`, `ruff format --check .` and `pytest` pass locally
 - [ ] No real personal data (HAR files, CSV/FIT exports, tokens) is committed
-- [ ] Never deletes intervals.icu activities (updates go onto the existing activity)
+- [ ] Never deletes intervals.icu activities (updates go onto the existing activity), except the Myzone add-on's own untouched late duplicates
 
 ## How it was tested
 

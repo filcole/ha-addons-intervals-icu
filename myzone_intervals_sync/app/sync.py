@@ -4,6 +4,7 @@ plan with merge.plan(), then apply (or, in dry run, only log) each action."""
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -22,6 +23,11 @@ SETTLE = timedelta(hours=3)
 # Phil may (re)name a Myzone session for up to this long afterwards. Sessions still carrying
 # Myzone's generic default title wait this long; workouts already created follow a rename.
 RENAME_WINDOW = timedelta(hours=48)
+
+
+def _span(t: timedelta) -> str:
+    m = int(t.total_seconds() // 60)
+    return f"{m // 60} h" if m and m % 60 == 0 else f"{m} min"
 
 
 def _key(a: Action) -> str:
@@ -227,9 +233,125 @@ def _follow_rename(cfg: Config, icu: Intervals, state: State, a: Action, now: da
     return True
 
 
+def _id_order(activity_id: str) -> int | None:
+    """intervals.icu numbers activities in the order they arrive ("i221928331"). Strava stubs
+    carry Strava's own number instead, which can't be compared."""
+    return int(activity_id[1:]) if activity_id[:1] == "i" and activity_id[1:].isdigit() else None
+
+
+def _touched(icu: Intervals, aid: str, done: dict) -> str | None:
+    """Why the add-on's own workout must be kept (someone has changed it), or None if it is
+    exactly as the add-on left it. Anything that can't be checked counts as touched."""
+    from .fitwriter import tags_for
+
+    try:
+        a = icu.activity(aid)
+        comments = icu.messages(aid)
+    except Exception as e:
+        return f"could not check it ({e})"
+    if done.get("name") and a.get("name") != done["name"]:
+        return f'renamed to "{a.get("name")}"'
+    if done.get("type") and a.get("type") != done["type"]:
+        return f"type changed to {a.get('type')}"
+    if a.get("icu_rpe") or a.get("session_rpe"):
+        return "RPE added"
+    if a.get("feel"):
+        return "feel added"
+    if (a.get("description") or "").strip():
+        return "description added"
+    ours = {*tags_for(done.get("name")), *(done.get("tags") or [])}
+    extra = set(a.get("tags") or []) - ours
+    if extra:
+        return f"tags added ({', '.join(sorted(extra))})"
+    if comments:
+        return "comments added"
+    return None
+
+
+def replace_late_duplicates(
+    cfg: Config, icu: Intervals, state: State, activities: list[Activity], now: datetime
+) -> list[Activity]:
+    """A workout this add-on uploaded (Myzone was all intervals.icu had then) that something
+    else has since turned up for: a late Coros sync, a manual entry, Concept2, Hevy, Strava...
+
+    Within RENAME_WINDOW of the session, if nobody has touched the add-on's workout it is
+    deleted and its state entry dropped, so this run's plan treats the session as if the late
+    activity had been there all along (Myzone HR goes onto it if it has none; Coros wins if it
+    has). A touched workout is kept, and Home Assistant is told about the pair.
+    Returns the activities still in intervals.icu."""
+    from .notify import notify
+
+    by_id = {a.id: a for a in activities}
+    own = {
+        v["activity_id"]: (k, v)
+        for k, v in state.data["done"].items()
+        if v.get("activity_id") and k.startswith("myzone:")
+    }
+    # Stages rides etc. the add-on uploaded itself are never a "late arrival"
+    made = {m for v in state.data["done"].values() for m in re.findall(r"uploaded (i\d+)", str(v.get("result", "")))}
+    gone: set[str] = set()
+    for aid, (key, done) in own.items():
+        mine = by_id.get(aid)
+        order = _id_order(aid)
+        if mine is None or order is None or mine.end < now - RENAME_WINDOW:
+            continue
+        if aid in state.data.get("kept_duplicates", {}):
+            continue  # already reported to Home Assistant; it's Phil's call now
+        late = [
+            o
+            for o in activities
+            if o.id not in own
+            and o.id not in made
+            and o.id not in gone
+            and (_id_order(o.id) or 0) > order  # arrived after the add-on's upload
+            and merge.overlap_ratio(mine.start, mine.end, o.start, o.end) >= merge.MIN_OVERLAP
+        ]
+        if not late:
+            continue
+        what = ", ".join(f'{o.source or "?"} {o.id} "{o.name or ""}"' for o in late)
+        why = _touched(icu, aid, done)
+        if why:
+            seen = state.data.setdefault("kept_duplicates", {})
+            if aid not in seen:
+                log.warning('KEEP  %s "%s" although %s arrived later: %s', aid, mine.name, what, why)
+                if not cfg.dry_run:
+                    notify(
+                        "Myzone sync: possible duplicate",
+                        f'"{mine.name}" ({mine.start:%a %d %b %H:%M}, {aid}) was uploaded from Myzone, then '
+                        f"{what} arrived for the same time. It was kept because it was {why}. "
+                        "Delete whichever you don't want in intervals.icu.",
+                        f"myzone_dup_{aid}",
+                    )
+                    seen[aid] = {"late": [o.id for o in late], "why": why}
+                    state.save()
+            continue
+        if cfg.dry_run:
+            log.info('WOULD REPLACE %s "%s" (uploaded from Myzone) with later %s', aid, mine.name, what)
+            continue
+        try:
+            icu.delete(aid)
+        except Exception:
+            log.exception("Could not delete %s; leaving both", aid)
+            continue
+        gone.add(aid)
+        del state.data["done"][key]
+        state.data.setdefault("replaced", {})[aid] = {"at": now.isoformat(), "late": [o.id for o in late]}
+        state.save()
+        log.info('REPLACED %s "%s" (uploaded from Myzone, untouched) with later %s', aid, mine.name, what)
+    return [a for a in activities if a.id not in gone]
+
+
 def run_once(
-    cfg: Config, icu: Intervals, ctx, state: State, today: date | None = None, now: datetime | None = None
+    cfg: Config,
+    icu: Intervals,
+    ctx,
+    state: State,
+    today: date | None = None,
+    now: datetime | None = None,
+    settle: timedelta = SETTLE,
 ) -> list[Action]:
+    """One sync pass. settle: how long after a session ends before it is acted on (SETTLE for
+    scheduled runs; an on-demand run from Home Assistant usually passes 0)."""
     from .timetable import _is_generic
 
     today = today or date.today()
@@ -254,17 +376,22 @@ def run_once(
         except Exception:
             ok = False
             log.exception("Could not read Stages Cloud; carrying on without it")
-    cutoff = now - SETTLE
+    cutoff = now - settle
     # A session still called "Move"/"Workout" etc. may be named later: give it the full window.
     waiting: list[HrSession | RideFile] = [
         s for s in sessions if s.end > cutoff or (_is_generic(s.activity) and s.end > now - RENAME_WINDOW)
     ]
     waiting += [r for r in rides if r.end > cutoff]
     if waiting:
-        log.info("Leaving %d recent session(s) for a later run (3 h settle; 48 h if still unnamed)", len(waiting))
+        log.info(
+            "Leaving %d recent session(s) for a later run (%s settle; 48 h if still unnamed)",
+            len(waiting),
+            _span(settle),
+        )
     sessions = [s for s in sessions if s not in waiting]
     rides = [r for r in rides if r.end <= cutoff]
     activities = icu.activities(oldest - timedelta(days=1), today + timedelta(days=1))
+    activities = replace_late_duplicates(cfg, icu, state, activities, now)
     log.info(
         "Found %d Myzone sessions, %d Stages rides, %d intervals.icu activities since %s",
         len(sessions),
@@ -320,12 +447,13 @@ def run_once(
             log.info("%sDONE  %s: %s", pad, a.describe(), result)
             extra = {}
             if a.created_id and a.session:
-                from .fitwriter import icu_fields, sport_for_session
+                from .fitwriter import icu_fields, sport_for_session, tags_for
 
                 extra = {
                     "activity_id": a.created_id,
                     "name": a.session.activity,
                     "type": icu_fields(*sport_for_session(a.session))["type"],
+                    "tags": tags_for(a.session.activity),
                 }
             state.record(_key(a), result=result, **extra)
             state.data.get("failures", {}).pop(_key(a), None)

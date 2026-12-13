@@ -13,9 +13,18 @@ only re-checks the last `recheck_days` (default 3). For every Myzone session:
 | a manual entry with no heart rate (e.g. Hevy) | adds Myzone heart rate to that same entry |
 | nothing | uploads the session as a heart-rate-only activity |
 
-Nothing is ever deleted. Extra data is uploaded onto the existing activity with
+Your activities are never deleted. Extra data is uploaded onto the existing activity with
 intervals.icu's file upload for an activity, so it keeps its id, name, description, RPE,
 gear and comments.
+
+**Late arrivals.** If the add-on uploaded a session from Myzone because nothing else had it,
+and then something else turns up for the same time within 48 hours (a Coros sync that was
+late, a manual entry, Concept2, Hevy, Strava...), the add-on deletes its own workout and
+handles the session again as if the late activity had been there all along: the Myzone heart
+rate goes onto it if it has none, and an activity with its own heart rate (Coros) is left
+alone. It only does this if its workout is untouched: same name and type, and no RPE, feel,
+description, extra tags or comments. Otherwise both are kept and Home Assistant shows a
+notification so you can delete the one you don't want.
 
 If you keep the Myzone belt on across back-to-back classes, the one long Myzone session is
 split: each activity it covers gets just its own minutes of heart rate. Any 7+ minutes of
@@ -41,6 +50,46 @@ title names the class (a "PT - Tom" session is never renamed to whatever class w
 3. When the plan looks right, turn `dry_run` off and restart.
 
 Discovery mode is only needed if Myzone or Stages Cloud change their websites.
+
+## Sync now (from an automation)
+
+Scheduled runs happen every `poll_interval_minutes` and leave a session alone until 3 hours
+after it ends, so watch uploads (Coros, Strava, Stages) have arrived first. To sync straight
+away, send anything to the add-on's input with the `hassio.addon_stdin` action:
+
+```yaml
+action: hassio.addon_stdin
+data:
+  addon: xxxxxxxx_myzone_intervals_sync   # the add-on's slug, from its page URL in Settings > Add-ons
+  input: sync
+```
+
+An on-demand run:
+
+- acts on every session that has ended, with no 3-hour wait. Give
+  `input: {"settle_minutes": 20}` to still skip sessions that ended in the last 20 minutes
+  (for example to give the watch time to upload);
+- runs even during `quiet_hours`, and restarts the hourly timer;
+- still leaves sessions with Myzone's default title ("Move", "Workout") waiting for a name.
+
+Nothing waits for the watch. If the Coros activity (or a manual entry) reaches intervals.icu
+after the on-demand run, the Myzone workout is replaced by it on a later run (see Late arrivals
+above), so a sync right after a class is safe.
+
+Example automation, run from a dashboard button (an `input_button` helper):
+
+```yaml
+alias: Myzone sync now
+triggers:
+  - trigger: state
+    entity_id: input_button.myzone_sync_now
+actions:
+  - action: hassio.addon_stdin
+    data:
+      addon: xxxxxxxx_myzone_intervals_sync
+      input:
+        settle_minutes: 0
+```
 
 ## Options
 
