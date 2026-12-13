@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+- Stopping the add-on from Home Assistant no longer shows an error: the stop signal is now handled
+  and the add-on exits cleanly instead of being killed after a timeout.
+
 ## 0.3.3
 - Removed `startup`/`boot` from config.yaml (they were the defaults; flagged by the HA add-on linter).
 - Code formatting and lint fixes from adding CI checks; no change in behaviour.

@@ -1532,3 +1532,28 @@ def test_notify_without_home_assistant_only_logs(monkeypatch):
 
     monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
     assert notify("t", "m") is False
+
+
+def test_sigterm_exits_cleanly():
+    """Home Assistant stops the add-on with SIGTERM; it must exit 0 while waiting for the next run."""
+    import signal
+    import subprocess
+    import sys
+    import time as _time
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "myzone_intervals_sync"
+    code = (
+        "import queue, sys\n"
+        "from app.main import exit_on_sigterm\n"
+        "exit_on_sigterm()\n"
+        "print('ready', flush=True)\n"
+        "queue.Queue().get(timeout=30)\n"
+        "sys.exit(3)\n"
+    )
+    p = subprocess.Popen([sys.executable, "-c", code], cwd=root, stdout=subprocess.PIPE, text=True)
+    assert p.stdout is not None and p.stdout.readline().strip() == "ready"
+    start = _time.monotonic()
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(timeout=10) == 0
+    assert _time.monotonic() - start < 5

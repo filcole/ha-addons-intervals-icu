@@ -176,3 +176,19 @@ def test_longpoll_gateway_timeout_is_quiet_retry():
     d = sync.Dropbox("k", "s", "r", session=Http())
     assert d.longpoll("cursor", 6 * 3600) == {"changes": False, "backoff": 5}
     assert d.http.timeout == sync.LONGPOLL_MAX_SECONDS
+
+
+def test_sigterm_exits_cleanly():
+    """Home Assistant stops the add-on with SIGTERM; it must exit 0 while sleeping between syncs."""
+    import signal
+    import subprocess
+
+    app = Path(__file__).resolve().parents[2] / "trainerroad_dropbox_intervals" / "app"
+    code = (
+        "import sys, time\nimport sync\nsync.exit_on_sigterm()\n"
+        "print('ready', flush=True)\ntime.sleep(30)\nsys.exit(3)\n"
+    )
+    p = subprocess.Popen([sys.executable, "-c", code], cwd=app, stdout=subprocess.PIPE, text=True)
+    assert p.stdout is not None and p.stdout.readline().strip() == "ready"
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(timeout=10) == 0
