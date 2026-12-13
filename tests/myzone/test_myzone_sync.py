@@ -101,8 +101,19 @@ def test_parse_activity_from_api():
 
 
 class FakeIcu:
-    def __init__(self, fail_replace=False):
+    def __init__(self, fail_replace=False, streams_status=None):
         self.fail_replace, self.calls = fail_replace, []
+        self.streams_status, self.streams = streams_status, None
+
+    def put_streams(self, aid, streams):
+        self.calls.append(("streams", aid))
+        if self.streams_status:
+            import requests
+
+            r = requests.Response()
+            r.status_code = self.streams_status
+            raise requests.HTTPError("refused", response=r)
+        self.streams = streams
 
     def original_file(self, aid):
         return STAGES_FIT
@@ -131,10 +142,16 @@ def _manual_action():
     return merge.Action("add_hr_manual", "", sess(), a)
 
 
-def test_manual_hr_uploaded_onto_same_activity():
+def test_manual_hr_added_as_streams_on_same_activity():
+    # intervals.icu: "Activity has no original file to replace" for manual entries, so no file upload
     icu = FakeIcu()
     sync.add_hr_manual(icu, _manual_action())
-    assert icu.calls == [("replace", "i3"), ("update", "i3", {"name": "Bulgarians", "type": "WeightTraining"})]
+    assert icu.calls == [("streams", "i3"), ("update", "i3", {"name": "Bulgarians", "type": "WeightTraining"})]
+    time, hr = icu.streams
+    assert time["type"] == "time" and len(time["data"]) == 40 * 60 and hr["type"] == "heartrate"
+    assert hr["data"][0] == 120 and hr["data"][-1] is not None
+    refused = FakeIcu(streams_status=403)
+    assert sync.add_hr_manual(refused, _manual_action()).startswith("not added")
 
 
 def test_stages_activity_gets_hr_in_place():
@@ -1306,3 +1323,54 @@ def test_on_screen_class_does_not_place_a_part_naming_an_instructor():
     new = [a.session.activity for a in merge.plan([s], [], [blaze], tt, z2=135) if a.kind == "upload_hr_only"]
     # the Coros workout is the Blaze: not the 19:00 on-screen slot, nor the 7 minutes before it
     assert new == ["Pilates (Cindy)"]
+
+
+def test_failed_changes_are_retried_after_the_backfill(tmp_path):
+    from app.state import State
+
+    cfg, st = _cfg(tmp_path), State(str(tmp_path / "state.json"))
+    st.data["backfilled_from"] = "2026-01-01"
+    today = date(2026, 12, 13)
+    assert sync._window(cfg, st, today) == (date(2026, 12, 10), False)
+    st.data["retry_from"] = "2026-01-12"  # a Hevy entry that failed on 12 Jan
+    assert sync._window(cfg, st, today) == (date(2026, 1, 12), False)
+
+
+def test_class_inside_a_long_hevy_entry_becomes_its_own_workout():
+    # 14 Jan: one 95-minute Hevy entry (17:59-19:34) for weights, but Yoga was 18:45-19:30
+    t0 = datetime(2026, 1, 14, 17, 50, tzinfo=UTC)
+    s = _hr_session("m", t0, [(9, 73), (46, 95), (49, 60), (9, 58)], "Weights Cycling Str 2/9, Yoga (Sarah)")
+    hevy = Activity(
+        "i5", t0 + timedelta(minutes=9), 95 * 60, "WeightTraining", "MANUAL", None, False, False, "Weights cycling str"
+    )
+    tt = _day_tt("2026-01-14", [("18:45", 45, "Yoga", "Sarah J")])
+    out = merge.plan([s], [], [hevy], tt, z2=135)
+    [m] = [a for a in out if a.kind == "add_hr_manual"]
+    assert (f"{m.session.start:%H:%M}", f"{m.session.end:%H:%M}") == ("17:59", "18:45")
+    [y] = [a for a in out if a.kind == "upload_hr_only"]
+    assert y.session.activity == "Yoga (Sarah)" and (f"{y.session.start:%H:%M}", f"{y.session.end:%H:%M}") == (
+        "18:45",
+        "19:30",
+    )
+
+
+def test_failed_change_is_retried_then_given_up(tmp_path, monkeypatch):
+    from app import myzone
+    from app.state import State
+
+    t0 = datetime(2026, 12, 11, 18, 0, tzinfo=UTC)
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess("m1", start=t0, label="Weights")])
+    hevy = act("i3", t0, 40, source="MANUAL", has_hr=False, has_streams=False)
+    icu = WindowIcu([hevy])
+    icu.streams_status = 500  # intervals.icu error: not a refusal, so worth retrying
+    cfg = _cfg(tmp_path)
+    for n in range(1, 4):
+        st = State(cfg.state_file)
+        st.data["backfilled_from"] = "2026-01-01"
+        sync.run_once(cfg, icu, None, st, today=date(2026, 12, 12))
+        saved = State(cfg.state_file)
+        if n < 3:
+            assert saved.data["failures"] and saved.data["retry_from"] == "2026-12-11"
+            assert not any(k.startswith("myzone:") and "i3" in k for k in saved.data["done"])
+    assert any("gave up" in v.get("result", "") for v in saved.data["done"].values())
+    assert "retry_from" not in saved.data

@@ -50,14 +50,22 @@ def _keep_name_type(icu: Intervals, act: Activity) -> None:
 
 
 def add_hr_manual(icu: Intervals, a: Action) -> str:
-    """Manual entry (e.g. Hevy) with no HR: upload a Myzone HR file onto the same activity,
-    so it keeps its id, name, description and type."""
+    """Manual entry (e.g. Hevy) with no HR. It has no file to upload onto (intervals.icu says
+    "Activity has no original file to replace"), so the Myzone HR goes in as data streams on
+    the same activity: it keeps its id, name, description, type and sets. Nothing is deleted."""
     act, s = a.activity, a.session
     assert act is not None and s is not None
-    fit = fitwriter.hr_only_fit(s, label=act.type or s.activity)
-    icu.replace_file(act.id, f"myzone-{s.source_id}.fit", fit)
+    try:
+        icu.put_streams(act.id, fitwriter.hr_streams(s, act.start, act.duration_s))
+    except requests.HTTPError as e:
+        code = e.response.status_code if e.response is not None else 0
+        if code in (401, 402, 403):
+            # Writing streams is an intervals.icu supporter feature: don't retry every hour.
+            log.warning("intervals.icu would not take HR streams for %s (%s); left as it is", act.id, code)
+            return f"not added: intervals.icu refused HR streams ({code})"
+        raise
     _keep_name_type(icu, act)
-    return f"added HR to manual entry {act.id}"
+    return f"added HR streams to manual entry {act.id}"
 
 
 def upload_ride(icu: Intervals, ctx, a: Action) -> str:
@@ -147,6 +155,9 @@ def _write_report(cfg: Config, actions: list[Action], results: dict[int, str] | 
         log.warning("Could not write the run report: %s", e)
 
 
+MAX_TRIES = 3
+
+
 def _base(key: str) -> str:
     """myzone:2026-12-10T17:58@1845:new -> 2026-12-10T17:58 (the Myzone session it came from)."""
     return key.split(":", 1)[1].rsplit(":", 1)[0].split("@")[0] if key.startswith("myzone:") else key
@@ -162,7 +173,11 @@ def _window(cfg: Config, state: State, today: date) -> tuple[date, bool]:
     start = start or today - timedelta(days=cfg.backfill_days)
     done = state.data.get("backfilled_from")
     if done and date.fromisoformat(done) <= start:
-        return max(start, today - timedelta(days=cfg.recheck_days)), False
+        oldest = max(start, today - timedelta(days=cfg.recheck_days))
+        retry = state.data.get("retry_from")  # an older day whose changes failed last time
+        if retry:
+            oldest = max(start, min(oldest, date.fromisoformat(retry)))
+        return oldest, False
     return start, True
 
 
@@ -313,10 +328,27 @@ def run_once(
                     "type": icu_fields(*sport_for_session(a.session))["type"],
                 }
             state.record(_key(a), result=result, **extra)
+            state.data.get("failures", {}).pop(_key(a), None)
+            state.save()  # so a restart part-way through never repeats what is already done
         except Exception:
             results[id(a)] = "FAILED"
             log.exception("%sFAILED %s", pad, a.describe())
+            fails = state.data.setdefault("failures", {})
+            fails[_key(a)] = fails.get(_key(a), 0) + 1
+            if fails[_key(a)] >= MAX_TRIES:
+                # don't keep looking months back every hour for something that can't be done
+                log.warning("%sGiving up on %s after %d tries", pad, _key(a), MAX_TRIES)
+                state.record(_key(a), result=f"gave up after {MAX_TRIES} tries")
+                results[id(a)] = "GAVE UP"
+            state.save()
     if not cfg.dry_run:
+        failed = [a for a in actions if results.get(id(a)) == "FAILED"]
+        if failed:
+            first = min(a.span[0].astimezone(merge.UK).date() for a in failed)
+            state.data["retry_from"] = first.isoformat()
+            log.warning("%d changes failed; the next run looks back to %s to retry them", len(failed), first)
+        else:
+            state.data.pop("retry_from", None)
         if backfill and ok:
             state.data["backfilled_from"] = oldest.isoformat()
             log.info(

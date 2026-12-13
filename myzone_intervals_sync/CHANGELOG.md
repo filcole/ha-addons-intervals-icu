@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.9
+Fixes from the first live run:
+- Manual and Hevy entries have no file to upload onto (intervals.icu: "Activity has no original
+  file to replace"), so Myzone HR now goes onto them as heart-rate streams
+  (PUT /activity/{id}/streams). Same activity, nothing deleted. If intervals.icu refuses
+  (streams can be a supporter feature) it is logged once and left alone.
+- State is saved after every change, so stopping the add-on part-way never repeats work.
+  (Re-runs were already safe: an uploaded workout or added HR is found next time.)
+- A failed change is retried on the next runs, even when it is older than recheck_days; after
+  3 failures it is given up and logged.
+- A class inside the time of a long Hevy entry (14 Jan: Weights then Yoga, one 95-minute Hevy
+  entry) becomes its own workout; the Hevy entry gets the HR around it.
+
 ## 0.9.8
 Fixes from the 0.9.7 dry run:
 - Trimming a long Myzone-only session to its class now needs the class name to match (not just
