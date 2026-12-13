@@ -182,6 +182,15 @@ def sport_for_session(s: HrSession, label: str | None = None) -> tuple[Sport, Su
     return Sport.TRAINING, SubSport.GENERIC
 
 
+def hr_streams(s: HrSession, start: datetime, seconds: int) -> list[dict]:
+    """intervals.icu streams for an activity starting at `start`: a time stream (seconds from
+    its start) and Myzone heart rate at each second, None where Myzone has no reading."""
+    spacing = _spacing(s.hr)
+    offset = (start - s.start).total_seconds()
+    hr = [hr_at(s.hr, offset + t, spacing) for t in range(seconds)]
+    return [{"type": "time", "data": list(range(seconds))}, {"type": "heartrate", "data": hr}]
+
+
 def hr_only_fit(s: HrSession, label: str | None = None) -> bytes:
     sport, sub = sport_for_session(s, label)
     b = FitFileBuilder(auto_define=True, min_string_size=50)

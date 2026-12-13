@@ -22,6 +22,7 @@ from .fitwriter import tags_for
 from .model import Activity, HrSession, RideFile
 
 MIN_OVERLAP = 0.5  # share of the shorter of the two that must overlap to count as a match
+UK = ZoneInfo("Europe/London")
 CLASS_MIN = timedelta(minutes=20)  # shortest gap a named timetable class can be placed in
 CHANGEOVER = timedelta(minutes=20)  # gap between classes treated as moving rooms
 TRIM_MINUTES = 30  # belt-on time beyond a named class before the extra is dropped
@@ -539,6 +540,48 @@ def _active_outside(s: HrSession, a: datetime, b: datetime) -> bool:
     return False
 
 
+def _carve_classes(
+    s: HrSession, parts: list[str], matched: dict, owners: dict, classes: list, actions: list[Action]
+) -> list[Action]:
+    """A Hevy entry left running across a class (14 Jan: "Weights ..., Yoga (Sarah)" with one
+    95-minute Hevy entry): a title part naming a timetable class that sits inside the manual
+    entry's time becomes its own workout, and the manual entry only gets the HR around it."""
+    from . import timetable as tt
+
+    out: list[Action] = []
+    manual = [a for i, a in owners.items() if a.is_manual]
+    for i, p in enumerate(parts):
+        if i in matched or not manual:
+            continue
+        live = "(" in p
+        named = [c for c in classes if tt._words(p) & tt._words(c.name) and not (live and not c.label.endswith(")"))]
+        for c in named:
+            act = next((m for m in manual if _secs(c.start, c.end, _aware(m.start), _aware(m.end)) > 0), None)
+            if act is None:
+                continue
+            w0 = max(c.start, _aware(act.start), s.start)
+            w1 = min(c.end, _aware(act.end), s.end)
+            if w1 - w0 < max(CLASS_MIN, (c.end - c.start) / 2):
+                continue
+            piece = clip(s, w0, w1)
+            piece.activity = p
+            out.append(
+                Action("upload_hr_only", f"class inside the time of manual entry {act.id}; timetable: {c.label}", piece)
+            )
+            matched[i] = (w0, w1)
+            # the manual entry keeps the HR on the longer side of the class
+            before, after = (_aware(act.start), w0), (w1, _aware(act.end))
+            keep = max(before, after, key=lambda w: w[1] - w[0])
+            for x in actions:
+                if x.kind == "add_hr_manual" and x.activity is act:
+                    x.session = clip(s, *keep)
+                    x.reason += (
+                        f"; HR {keep[0].astimezone(UK):%H:%M}-{keep[1].astimezone(UK):%H:%M} only ({p} is separate)"
+                    )
+            break
+    return out
+
+
 def _recognised(name: str, classes: list) -> bool:
     """Does a title part name a workout (a sport keyword or a class on the timetable), rather
     than being a comment like "Salted Crisps" or a name like "Rick"?"""
@@ -644,13 +687,14 @@ def plan(
             new_tags = [tg for tg in tags_for(parts[i]) if tg not in act.tags]
             if new_tags:
                 actions.append(Action("add_tag", f"Myzone title says {parts[i]!r}", s, act, tags=new_tags))
+        classes = timetable.classes_on(s.start.date()) if timetable else []
+        actions.extend(_carve_classes(s, parts, matched, owners, classes, actions))
         reference = [b for w0, w1 in covered for _, b in clip(s, w0, w1).hr]
         spans = [
             (a, b)
             for a, b in gaps(s.start, s.end, covered)
             if (b - a).total_seconds() >= MIN_GAP_MINUTES * 60 and len(clip(s, a, b).hr) >= MIN_GAP_SAMPLES
         ]
-        classes = timetable.classes_on(s.start.date()) if timetable else []
         named = _assign_parts(s, spans, parts, matched, classes, reference, z2)
         for g, (a, b) in enumerate(spans):
             part = clip(s, a, b)

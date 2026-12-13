@@ -110,6 +110,11 @@ class Intervals:
         r = self._check(self.http.put(f"{BASE}/activity/{activity_id}", json=fields))
         return r.json() if r.content else {}
 
+    def put_streams(self, activity_id: str, streams: list[dict]) -> None:
+        """PUT /activity/{id}/streams: set data streams (same JSON shape as GET .../streams) on an
+        activity that has no file, e.g. a manual or Hevy entry. Nothing is deleted."""
+        self._check(self.http.put(f"{BASE}/activity/{activity_id}/streams", json=streams))
+
     def replace_file(self, activity_id: str, filename: str, content: bytes) -> dict:
         """Upload a new file onto an existing activity (POST /activity/{id}/file).
         The activity keeps its id, name, RPE, gear, comments and edited intervals."""
