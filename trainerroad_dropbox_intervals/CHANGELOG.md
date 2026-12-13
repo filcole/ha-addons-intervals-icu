@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.5
+- Logs its version at startup, like the Myzone add-on.
+
 ## 0.3.4
 - Stopping the add-on from Home Assistant no longer shows an error: the stop signal is now handled
   and the add-on exits cleanly instead of being killed after a timeout.

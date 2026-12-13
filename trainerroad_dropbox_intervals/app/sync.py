@@ -411,7 +411,21 @@ def sync_once(
     return counts
 
 
+def version() -> str:
+    """The add-on version from config.yaml (copied next to this file in the image, one folder up in the repo)."""
+    here = Path(__file__).resolve().parent
+    for path in (here / "config.yaml", here.parent / "config.yaml"):
+        try:
+            for line in path.read_text().splitlines():
+                if line.startswith("version:"):
+                    return line.split(":", 1)[1].strip().strip('"')
+        except OSError:
+            continue
+    return "unknown"
+
+
 def main(argv: Iterable[str] | None = None) -> int:
+    print(f"TrainerRoad Dropbox to intervals.icu sync {version()}: starting", flush=True)
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--once", action="store_true", help="run a single sync and exit")
     p.add_argument("--dry-run", action="store_true", help="list what would upload; change nothing")
@@ -424,6 +438,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(message)s",
         stream=sys.stdout,
     )
+    log.info("TrainerRoad Dropbox to intervals.icu sync version %s starting", version())
 
     dropbox = Dropbox(cfg.dropbox_app_key, cfg.dropbox_app_secret, cfg.dropbox_refresh_token)
     intervals = Intervals(cfg.intervals_athlete_id, cfg.intervals_api_key)
