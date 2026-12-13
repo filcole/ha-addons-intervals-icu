@@ -6,6 +6,14 @@
   for the next hourly run. An on-demand run skips the 3-hour settle (or waits only
   `settle_minutes`, if given) and also runs during quiet hours. Sessions still carrying
   Myzone's default title keep waiting for a name as before. See DOCS.md for examples.
+- Late arrivals: when a workout this add-on uploaded from Myzone is followed, within 48 hours,
+  by another activity for the same time (late Coros sync, manual entry, Concept2, Hevy,
+  Strava...), the add-on deletes its own workout and handles the session again, so the Myzone
+  HR goes onto the late activity if it has none. Only untouched workouts are deleted (same name
+  and type, no RPE, feel, description, extra tags or comments); otherwise both are kept and a
+  Home Assistant notification says so. "Arrived later" is told by intervals.icu's activity ids,
+  which go up in arrival order.
+- `homeassistant_api: true`, for those notifications.
 
 ## 0.9.9
 Fixes from the first live run:

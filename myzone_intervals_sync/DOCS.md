@@ -13,9 +13,18 @@ only re-checks the last `recheck_days` (default 3). For every Myzone session:
 | a manual entry with no heart rate (e.g. Hevy) | adds Myzone heart rate to that same entry |
 | nothing | uploads the session as a heart-rate-only activity |
 
-Nothing is ever deleted. Extra data is uploaded onto the existing activity with
+Your activities are never deleted. Extra data is uploaded onto the existing activity with
 intervals.icu's file upload for an activity, so it keeps its id, name, description, RPE,
 gear and comments.
+
+**Late arrivals.** If the add-on uploaded a session from Myzone because nothing else had it,
+and then something else turns up for the same time within 48 hours (a Coros sync that was
+late, a manual entry, Concept2, Hevy, Strava...), the add-on deletes its own workout and
+handles the session again as if the late activity had been there all along: the Myzone heart
+rate goes onto it if it has none, and an activity with its own heart rate (Coros) is left
+alone. It only does this if its workout is untouched: same name and type, and no RPE, feel,
+description, extra tags or comments. Otherwise both are kept and Home Assistant shows a
+notification so you can delete the one you don't want.
 
 If you keep the Myzone belt on across back-to-back classes, the one long Myzone session is
 split: each activity it covers gets just its own minutes of heart rate. Any 7+ minutes of
@@ -63,10 +72,9 @@ An on-demand run:
 - runs even during `quiet_hours`, and restarts the hourly timer;
 - still leaves sessions with Myzone's default title ("Move", "Workout") waiting for a name.
 
-Because nothing waits for the watch, sync the watch first: if the Coros activity reaches
-intervals.icu after the on-demand run, the Myzone session will already have been uploaded as
-its own heart-rate-only workout. A good trigger is a button or NFC tag you use once you're home,
-or a short delay after the watch's activity appears in intervals.icu.
+Nothing waits for the watch. If the Coros activity (or a manual entry) reaches intervals.icu
+after the on-demand run, the Myzone workout is replaced by it on a later run (see Late arrivals
+above), so a sync right after a class is safe.
 
 Example automation, run from a dashboard button (an `input_button` helper):
 

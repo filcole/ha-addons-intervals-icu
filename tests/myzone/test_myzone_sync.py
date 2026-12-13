@@ -1427,3 +1427,108 @@ def test_triggers_read_from_a_pipe_and_coalesce():
     assert req is not None and req.settle == timedelta(0)  # two requests, one run, shortest settle
     assert t.wait(0.05) is None
     os.close(w)
+
+
+class LateIcu(WindowIcu):
+    """intervals.icu holding the add-on's own Myzone upload (i100) plus whatever arrived."""
+
+    def __init__(self, acts, detail=None, comments=()):
+        super().__init__(acts)
+        self.detail = {"name": "Blaze", "type": "HighIntensityIntervalTraining", "tags": [], **(detail or {})}
+        self.comments = list(comments)
+
+    def activity(self, aid):
+        return self.detail
+
+    def messages(self, aid):
+        return self.comments
+
+    def delete(self, aid):
+        self.calls.append(("delete", aid))
+        self.acts = [a for a in self.acts if a.id != aid]
+
+
+def _own_upload(tmp_path, monkeypatch, label="Blaze"):
+    from app import myzone
+    from app.state import State
+
+    monkeypatch.setattr(myzone, "fetch_sessions", lambda *a, **k: [sess(label=label)])
+    st = State(str(tmp_path / "state.json"))
+    st.record(
+        "myzone:m1:new", result="uploaded i100", activity_id="i100", name=label, type="HighIntensityIntervalTraining"
+    )
+    st.save()
+    mine = act("i100", T0, 45, source="UPLOAD")
+    mine.name = label
+    return mine
+
+
+def test_late_manual_entry_replaces_own_upload_and_gets_the_hr(tmp_path, monkeypatch):
+    from app.state import State
+
+    mine = _own_upload(tmp_path, monkeypatch)
+    hevy = act("i200", T0 + timedelta(minutes=2), 40, source="MANUAL", has_hr=False, has_streams=False)
+    icu = LateIcu([mine, hevy])
+    cfg = _cfg(tmp_path)
+    out = sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=5))
+    assert ("delete", "i100") in icu.calls
+    assert [(a.kind, a.activity.id) for a in out] == [("add_hr_manual", "i200")]
+    assert ("streams", "i200") in icu.calls
+    st = State(cfg.state_file)
+    assert "myzone:m1:new" not in st.data["done"] and "i100" in st.data["replaced"]
+
+
+def test_late_coros_with_hr_replaces_own_upload_and_keeps_its_own_hr(tmp_path, monkeypatch):
+    from app.state import State
+
+    mine = _own_upload(tmp_path, monkeypatch)
+    icu = LateIcu([mine, act("i200", T0, 46)])
+    cfg = _cfg(tmp_path)
+    out = sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=5))
+    assert ("delete", "i100") in icu.calls
+    assert kinds(out) == ["skip"] and not [c for c in icu.calls if c[0] in ("upload", "replace", "streams")]
+
+
+def test_touched_own_upload_is_kept_and_notified(tmp_path, monkeypatch):
+    from app import notify
+    from app.state import State
+
+    told = []
+    monkeypatch.setattr(notify, "notify", lambda *a, **k: told.append(a) or True)
+    mine = _own_upload(tmp_path, monkeypatch)
+    for detail, comments in (({"icu_rpe": 7}, ()), ({"name": "Blaze with Demi"}, ()), ({}, [{"content": "hi"}])):
+        (tmp_path / "state.json").unlink()
+        _own_upload(tmp_path, monkeypatch)
+        icu = LateIcu([mine, act("i200", T0, 46)], detail, comments)
+        cfg = _cfg(tmp_path)
+        sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=5))
+        assert ("delete", "i100") not in icu.calls
+        assert "i100" in State(cfg.state_file).data["kept_duplicates"]
+    assert len(told) == 3
+    told.clear()  # told once, not every run
+    sync.run_once(cfg, icu, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=6))
+    assert told == []
+
+
+def test_own_upload_left_alone_when_not_late_or_too_old_or_dry_run(tmp_path, monkeypatch):
+    from app.state import State
+
+    mine = _own_upload(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
+    earlier = LateIcu([mine, act("i050", T0, 46)])  # already there when the add-on uploaded
+    sync.run_once(cfg, earlier, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=5))
+    old = LateIcu([mine, act("i200", T0, 46)])
+    sync.run_once(cfg, old, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=50))
+    dry = LateIcu([mine, act("i200", T0, 46)])
+    sync.run_once(
+        _cfg(tmp_path, dry_run=True), dry, None, State(cfg.state_file), today=T0.date(), now=T0 + timedelta(hours=5)
+    )
+    assert not [c for icu in (earlier, old, dry) for c in icu.calls if c[0] == "delete"]
+    assert "myzone:m1:new" in State(cfg.state_file).data["done"]
+
+
+def test_notify_without_home_assistant_only_logs(monkeypatch):
+    from app.notify import notify
+
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    assert notify("t", "m") is False
