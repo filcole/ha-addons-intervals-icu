@@ -15,6 +15,7 @@ import argparse
 import json
 import logging
 import os
+import signal
 import sys
 import tempfile
 import time
@@ -487,5 +488,18 @@ def watch(cfg: Config, dropbox: Dropbox, run_sync, settle_seconds: int = 10, max
             time.sleep(60)
 
 
+def exit_on_sigterm() -> None:
+    """Home Assistant stops an add-on with SIGTERM. Python is PID 1 in the container (init: false,
+    run.sh execs it), and PID 1 ignores SIGTERM without a handler, so Docker had to kill it and
+    Home Assistant reported the stop as an error. Exit cleanly instead."""
+
+    def _stop(signum: int, _frame: object) -> None:
+        log.info("Stopping (%s from Home Assistant)", signal.Signals(signum).name)
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _stop)
+
+
 if __name__ == "__main__":
+    exit_on_sigterm()
     sys.exit(main())

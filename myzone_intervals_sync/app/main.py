@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import queue
+import signal
 import sys
 import threading
 import time
@@ -78,7 +79,22 @@ def quiet_libraries() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
+def exit_on_sigterm() -> None:
+    """Home Assistant stops an add-on by sending SIGTERM. Python runs as PID 1 in the container
+    (init: false), and PID 1 ignores SIGTERM unless it sets a handler, so Docker had to kill it
+    after its timeout and Home Assistant reported the stop as an error. Exit cleanly instead;
+    SystemExit unwinds through the browser's context manager, so Chromium is closed too."""
+
+    def _stop(signum: int, _frame: object) -> None:
+        log.info("Stopping (%s from Home Assistant)", signal.Signals(signum).name)
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+
 def main() -> None:
+    exit_on_sigterm()
     print(f"Myzone to intervals.icu sync {_version()}: starting", flush=True)
     cfg = Config.load()
     # Same setup as the TrainerRoad add-on, whose INFO lines show up in Home Assistant:

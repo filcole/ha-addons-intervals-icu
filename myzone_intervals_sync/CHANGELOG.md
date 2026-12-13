@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1
+- Stopping the add-on from Home Assistant no longer shows an error. The add-on ignored the stop
+  signal (Python runs as the container's PID 1), so Docker killed it after a timeout and Home
+  Assistant reported that as a failure. It now logs "Stopping", closes the browser and exits cleanly.
+
 ## 0.10.0
 - On-demand sync from Home Assistant: the add-on now listens on stdin, so an automation or
   script can start a sync straight away with the `hassio.addon_stdin` action instead of waiting
