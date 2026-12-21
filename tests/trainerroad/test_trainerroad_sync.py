@@ -279,7 +279,7 @@ def test_strava_checks_back_off_then_stop(tmp_path, monkeypatch):
     check, _ = strava_setup(tmp_path, monkeypatch, icu)
     for minute in range(60 * 72):  # three days
         check(minute / 60 + 0.001)
-    assert len(sync.STRAVA_CHECKS) == 18
+    assert len(sync.STRAVA_CHECKS) == 8
     assert icu.calls == 1 + len(sync.STRAVA_CHECKS)  # one look-up of the start time, then one list each
 
 
@@ -339,10 +339,10 @@ def test_strava_copy_with_comments_or_rpe_is_kept(tmp_path, monkeypatch):
 def test_refused_delete_gives_up_and_notifies(tmp_path, monkeypatch):
     icu = StravaIntervals(RIDE, COPY, delete_error=sync.requests.HTTPError("403"))
     check, sent = strava_setup(tmp_path, monkeypatch, icu)
-    for minute in range(1, sync.MAX_ATTEMPTS):
+    for minute in range(3, 3 * sync.MAX_ATTEMPTS, 3):
         check(minute / 60 + 0.001)
     assert sent == []
-    for minute in range(sync.MAX_ATTEMPTS, 15):
+    for minute in range(15, 120):
         check(minute / 60 + 0.001)
     assert len(sent) == 1
 
@@ -352,7 +352,7 @@ def test_next_strava_check(tmp_path, monkeypatch):
     check, _ = strava_setup(tmp_path, monkeypatch, icu)
     c = cfg(tmp_path)
     wait = lambda: sync.next_strava_check(c, sync.State(c.state_file))
-    assert wait() == 60
+    assert wait() == 180
     check(0.25)
     assert wait() == 45 * 60
     check(24)

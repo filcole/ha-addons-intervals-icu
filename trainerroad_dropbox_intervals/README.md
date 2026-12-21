@@ -27,7 +27,7 @@ intervals.icu cannot take a file onto a Strava activity, so the TrainerRoad uplo
 which has the full data, is the copy to keep.
 
 The add-on asks intervals.icu whether a Strava activity with the same start (within a
-minute) has arrived: about every minute for 15 minutes after an upload, then after 1 hour,
+minute) has arrived: about every 3 minutes for 15 minutes after an upload, then after 1 hour,
 6 hours and 24 hours. It stops as soon as one is found, and each check is one request. There is no other polling of intervals.icu: with no recent
 upload it makes no requests at all. A Strava copy arriving after 24 hours is not noticed.
 `strava_copy` decides what happens then:

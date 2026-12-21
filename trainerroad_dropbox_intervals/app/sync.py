@@ -49,11 +49,11 @@ MAX_ATTEMPTS = 5
 TIMEOUT = 60
 
 STRAVA_START_TOLERANCE = timedelta(seconds=60)  # both copies come from one recording
-# When to look for a ride's Strava copy, counted from its upload: every minute at first, then
+# When to look for a ride's Strava copy, counted from its upload: every 3 minutes at first, then
 # backing off, then never again. intervals.icu has no push for Strava activities, and asks API
 # users not to poll continuously, so each check is one request and there are none in between.
 STRAVA_CHECKS = (
-    *(timedelta(minutes=m) for m in range(1, 16)),
+    *(timedelta(minutes=m) for m in range(3, 16, 3)),
     timedelta(hours=1),
     timedelta(hours=6),
     timedelta(hours=24),
