@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+- Strava duplicates: rides still upload as soon as they reach Dropbox. The add-on
+  then looks for the same ride arriving from Strava (same start, within a minute): about
+  every 3 minutes for 15 minutes, then after 1 hour, 6 hours and 24 hours. It stops once a copy is found, and never contacts
+  intervals.icu when no ride has a check due.
+  The new `strava_copy` option says what happens to it: `delete` (default) deletes the Strava copy
+  from intervals.icu, `notify` only sends a Home Assistant notification, `off` does nothing.
+- The TrainerRoad upload is always the copy kept, because intervals.icu cannot take a file onto a
+  Strava activity. With `delete`, the Strava copy only goes once the upload is there with its power
+  data, and never if the copy has an RPE, feel or comments. Nothing is changed on Strava.
+- `homeassistant_api: true`, for the notifications.
+
 ## 0.3.5
 - Logs its version at startup, like the Myzone add-on.
 

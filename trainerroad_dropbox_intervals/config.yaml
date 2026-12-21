@@ -1,5 +1,5 @@
 name: TrainerRoad Dropbox to intervals.icu
-version: "0.3.5"
+version: "0.4.0"
 slug: trainerroad_dropbox_intervals
 description: Uploads TrainerRoad .fit files from Dropbox to intervals.icu
 url: https://github.com/filcole/ha-addons-intervals-icu
@@ -7,6 +7,7 @@ arch:
   - aarch64
   - amd64
 init: false
+homeassistant_api: true
 options:
   intervals_athlete_id: ""
   intervals_api_key: ""
@@ -17,6 +18,7 @@ options:
   poll_interval_hours: 6
   backfill_days: 7
   realtime: true
+  strava_copy: delete
   log_level: INFO
 schema:
   intervals_athlete_id: str
@@ -28,4 +30,5 @@ schema:
   poll_interval_hours: float(0.25,)
   backfill_days: int(0,)
   realtime: bool
+  strava_copy: list(delete|notify|off)
   log_level: list(DEBUG|INFO|WARNING|ERROR)
