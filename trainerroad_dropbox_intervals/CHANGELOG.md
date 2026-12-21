@@ -2,8 +2,8 @@
 
 ## 0.4.0
 - Strava duplicates: rides still upload as soon as they reach Dropbox. The add-on
-  then looks for the same ride arriving from Strava (same start, within a minute) at most four times:
-  15 minutes, 1 hour, 6 hours and 24 hours later. It stops once a copy is found, and never contacts
+  then looks for the same ride arriving from Strava (same start, within a minute): about
+  every minute for 15 minutes, then after 1 hour, 6 hours and 24 hours. It stops once a copy is found, and never contacts
   intervals.icu when no ride has a check due.
   The new `strava_copy` option says what happens to it: `delete` (default) deletes the Strava copy
   from intervals.icu, `notify` only sends a Home Assistant notification, `off` does nothing.

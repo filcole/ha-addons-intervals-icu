@@ -274,11 +274,12 @@ def test_strava_copy_arriving_later_is_deleted(tmp_path, monkeypatch):
     assert icu.deleted == ["123"] and set(icu.acts) == {"i1", "124", "i5"} and sent == []
 
 
-def test_at_most_four_strava_checks_and_none_between(tmp_path, monkeypatch):
+def test_strava_checks_back_off_then_stop(tmp_path, monkeypatch):
     icu = StravaIntervals(RIDE)
     check, _ = strava_setup(tmp_path, monkeypatch, icu)
-    for minute in range(0, 60 * 72, 5):  # the add-on wakes about every 5 minutes; three days of that
-        check(minute / 60)
+    for minute in range(60 * 72):  # three days
+        check(minute / 60 + 0.001)
+    assert len(sync.STRAVA_CHECKS) == 18
     assert icu.calls == 1 + len(sync.STRAVA_CHECKS)  # one look-up of the start time, then one list each
 
 
@@ -335,11 +336,36 @@ def test_strava_copy_with_comments_or_rpe_is_kept(tmp_path, monkeypatch):
         assert icu.deleted == [] and len(sent) == 1
 
 
-def test_refused_delete_notifies_at_the_last_check(tmp_path, monkeypatch):
+def test_refused_delete_gives_up_and_notifies(tmp_path, monkeypatch):
     icu = StravaIntervals(RIDE, COPY, delete_error=sync.requests.HTTPError("403"))
     check, sent = strava_setup(tmp_path, monkeypatch, icu)
-    for hours in (0.3, 1.1, 6.1):
-        check(hours)
+    for minute in range(1, sync.MAX_ATTEMPTS):
+        check(minute / 60 + 0.001)
     assert sent == []
-    check(24.1)
+    for minute in range(sync.MAX_ATTEMPTS, 15):
+        check(minute / 60 + 0.001)
     assert len(sent) == 1
+
+
+def test_next_strava_check(tmp_path, monkeypatch):
+    icu = StravaIntervals(RIDE)
+    check, _ = strava_setup(tmp_path, monkeypatch, icu)
+    c = cfg(tmp_path)
+    wait = lambda: sync.next_strava_check(c, sync.State(c.state_file))
+    assert wait() == 60
+    check(0.25)
+    assert wait() == 45 * 60
+    check(24)
+    assert wait() is None
+
+
+def test_watch_shortens_longpoll_for_strava_check(tmp_path):
+    class Dbx(WatchDropbox):
+        def longpoll(self, cursor, timeout):
+            self.timeout = timeout
+            return super().longpoll(cursor, timeout)
+
+    for due, ok in ((60.0, lambda t: t == 60), (None, lambda t: t > 300)):
+        dbx = Dbx([{"changes": False}])
+        sync.watch(cfg(tmp_path), dbx, lambda: True, lambda due=due: due, max_loops=2)
+        assert ok(dbx.timeout)
