@@ -11,7 +11,7 @@ Dropbox webhook handler later.
 intervals.icu often gets the same ride from Strava a little later. It cannot take
 a file onto a Strava activity, so the uploaded ride is the copy worth keeping:
 check_strava() watches for the Strava copy for a while after each upload and
-reports it, or deletes it from intervals.icu if strava_copy is "delete".
+deletes it from intervals.icu, or only reports it if strava_copy is "notify".
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ class Config:
     poll_interval_hours: float = 6.0
     backfill_days: int = 7
     realtime: bool = True
-    strava_copy: str = "notify"  # notify, delete or off
+    strava_copy: str = "delete"  # delete, notify or off
     strava_watch_hours: float = 48.0
     state_file: str = "/data/state.json"
     log_level: str = "INFO"
@@ -523,7 +523,7 @@ def _is_strava(a: dict[str, Any]) -> bool:
 def _has_ride_data(a: dict[str, Any]) -> bool:
     """The upload has been processed and holds a real ride, so it is safe to lose the other copy."""
     seconds = a.get("moving_time") or a.get("elapsed_time") or 0
-    return seconds > 0 and "watts" in (a.get("stream_types") or [])
+    return seconds > 0 and ("watts" in (a.get("stream_types") or []) or bool(a.get("icu_average_watts")))
 
 
 def _keep_reason(intervals: Intervals, copy_id: str) -> str | None:
@@ -583,22 +583,22 @@ def _handle_copy(cfg: Config, intervals: Intervals, rec: dict[str, Any], ride: d
             log.info("Strava copy %s of %s found, but the ride has no power data yet; waiting", copy_id, label)
             return
         if copy_id in rec.get("strava_deleted", []):
-            why: str | None = "it came back after being deleted"
+            why = "it came back after being deleted"
         else:
-            why = _keep_reason(intervals, copy_id)
-        if why is None:
             tries = rec["strava_tries"] = int(rec.get("strava_tries", 0)) + 1
             try:
-                intervals.delete(copy_id)
+                reason = _keep_reason(intervals, copy_id)
+                if reason is None:
+                    intervals.delete(copy_id)
+                    rec.setdefault("strava_deleted", []).append(copy_id)
+                    log.info("Deleted Strava copy %s of %s from intervals.icu", copy_id, label)
+                    return  # keep watching, in case Strava sends it again
+                why = reason
             except requests.RequestException as exc:
                 log.warning("Could not delete Strava copy %s of %s (try %d): %s", copy_id, label, tries, exc)
                 if tries < MAX_ATTEMPTS:
                     return
-                why = "intervals.icu would not delete it"
-            else:
-                rec.setdefault("strava_deleted", []).append(copy_id)
-                log.info("Deleted Strava copy %s of %s from intervals.icu", copy_id, label)
-                return  # keep watching, in case Strava sends it again
+                why = "intervals.icu would not let the add-on check or delete it"
     else:
         why = "strava_copy is set to notify"
     log.warning("Strava copy %s of %s is a duplicate; left in place because %s", copy_id, label, why)

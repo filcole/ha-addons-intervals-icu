@@ -311,6 +311,19 @@ def test_refused_delete_gives_up_and_notifies(tmp_path, monkeypatch):
     assert len(sent) == 1
 
 
+def test_failed_check_of_copy_never_deletes_and_does_not_mark_ride_gone(tmp_path, monkeypatch):
+    icu = StravaIntervals(RIDE, COPY)
+    real = icu.activity
+    gone = StravaIntervals()
+    icu.activity = lambda aid: gone.activity(aid) if aid == "123" else real(aid)
+    check, sent, c = strava_setup(tmp_path, monkeypatch, icu)
+    check()
+    assert icu.deleted == [] and sync.strava_check_delay(c, sync.State(c.state_file)) is not None
+    for _ in range(sync.MAX_ATTEMPTS):
+        check()
+    assert icu.deleted == [] and len(sent) == 1
+
+
 def test_strava_checks_slow_down_then_stop(tmp_path, monkeypatch):
     icu = StravaIntervals(RIDE)
     _, _, c = strava_setup(tmp_path, monkeypatch, icu)

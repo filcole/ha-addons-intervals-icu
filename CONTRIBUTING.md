@@ -42,8 +42,8 @@ python tools/check_addons.py --base origin/main   # version bump + CHANGELOG
 
 - Never commit real personal data: HAR captures, Myzone CSVs, FIT files, tokens, `options.json`
   or `state.json`. Test fixtures under `tests/**/data/` must be synthetic.
-- The sync never deletes your intervals.icu activities, with two exceptions. If `strava_copy` is
-  set to `delete` (it is not by default), the TrainerRoad add-on deletes the Strava copy of a ride
+- The sync never deletes your intervals.icu activities, with two exceptions. Unless
+  `strava_copy` is changed from `delete`, the TrainerRoad add-on deletes the Strava copy of a ride
   it uploaded, once the upload is there with its power data. And a heart-rate-only
   workout the Myzone add-on created itself, untouched, that a late activity (Coros, manual
   entry...) has since turned up for, within 48 hours, is deleted. Updates are file uploads onto the existing

@@ -30,10 +30,10 @@ For `strava_watch_hours` after an upload the add-on asks intervals.icu whether a
 Strava activity with the same start (within a minute) has arrived: every 5 minutes
 for 3 hours, then every 30 minutes. `strava_copy` decides what happens then:
 
-- `notify`: Home Assistant shows a notification and nothing is deleted.
-- `delete`: the Strava copy is deleted from intervals.icu, never from Strava. This waits
+- `delete` (default): the Strava copy is deleted from intervals.icu, never from Strava. This waits
   until the upload is there with its power data. A copy with an RPE, feel or comments, or
   one that comes back after being deleted, is left alone and you are notified.
+- `notify`: Home Assistant shows a notification and nothing is deleted.
 - `off`: no checks.
 
 ## Dropbox app setup
@@ -72,7 +72,7 @@ for 3 hours, then every 30 minutes. `strava_copy` decides what happens then:
 | `poll_interval_hours` | `6` | |
 | `backfill_days` | `7` | first run only |
 | `realtime` | `true` | watch Dropbox for changes; `false` = poll only |
-| `strava_copy` | `notify` | `notify`, `delete` or `off`: see [Strava copies](#strava-copies) |
+| `strava_copy` | `delete` | `delete`, `notify` or `off`: see [Strava copies](#strava-copies) |
 | `strava_watch_hours` | `48` | how long after an upload to look for the Strava copy |
 | `log_level` | `INFO` | |
 
