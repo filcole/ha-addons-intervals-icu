@@ -5,9 +5,8 @@ A Home Assistant add-on (and plain Python script) that uploads TrainerRoad
 
 TrainerRoad saves each completed ride as a `.fit` file in Dropbox. This service
 polls that folder, downloads every new `.fit` and uploads it to intervals.icu
-with the activity upload API. If Strava has already pushed the same ride,
-intervals.icu's own duplicate handling decides which copy stays; the upload
-response is logged so you can see what happened.
+with the activity upload API. If the same ride also reaches intervals.icu from
+Strava, the add-on spots the duplicate (see [Strava copies](#strava-copies)).
 
 ## How it works
 
@@ -20,6 +19,22 @@ response is logged so you can see what happened.
 - On the first run it uploads only files from the last `backfill_days` (7) and
   marks older ones as skipped.
 - A failed upload is retried on later passes, up to 5 attempts.
+
+## Strava copies
+
+The upload usually beats Strava, so intervals.icu ends up with the ride twice.
+intervals.icu cannot take a file onto a Strava activity, so the TrainerRoad upload,
+which has the full data, is the copy to keep.
+
+For `strava_watch_hours` after an upload the add-on asks intervals.icu whether a
+Strava activity with the same start (within a minute) has arrived: every 5 minutes
+for 3 hours, then every 30 minutes. `strava_copy` decides what happens then:
+
+- `notify`: Home Assistant shows a notification and nothing is deleted.
+- `delete`: the Strava copy is deleted from intervals.icu, never from Strava. This waits
+  until the upload is there with its power data. A copy with an RPE, feel or comments, or
+  one that comes back after being deleted, is left alone and you are notified.
+- `off`: no checks.
 
 ## Dropbox app setup
 
@@ -57,6 +72,8 @@ response is logged so you can see what happened.
 | `poll_interval_hours` | `6` | |
 | `backfill_days` | `7` | first run only |
 | `realtime` | `true` | watch Dropbox for changes; `false` = poll only |
+| `strava_copy` | `notify` | `notify`, `delete` or `off`: see [Strava copies](#strava-copies) |
+| `strava_watch_hours` | `48` | how long after an upload to look for the Strava copy |
 | `log_level` | `INFO` | |
 
 ### Alternative: local install

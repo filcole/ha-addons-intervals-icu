@@ -42,9 +42,11 @@ python tools/check_addons.py --base origin/main   # version bump + CHANGELOG
 
 - Never commit real personal data: HAR captures, Myzone CSVs, FIT files, tokens, `options.json`
   or `state.json`. Test fixtures under `tests/**/data/` must be synthetic.
-- The sync never deletes your intervals.icu activities. The one exception: a heart-rate-only
+- The sync never deletes your intervals.icu activities, with two exceptions. If `strava_copy` is
+  set to `delete` (it is not by default), the TrainerRoad add-on deletes the Strava copy of a ride
+  it uploaded, once the upload is there with its power data. And a heart-rate-only
   workout the Myzone add-on created itself, untouched, that a late activity (Coros, manual
-  entry...) has since turned up for, within 48 hours. Updates are file uploads onto the existing
+  entry...) has since turned up for, within 48 hours, is deleted. Updates are file uploads onto the existing
   activity, keeping its id, name, RPE, gear and comments.
 - Dependabot opens monthly grouped PRs for GitHub Actions, pip and Docker. A change that only
   touches `requirements*.txt` needs no version bump: it is picked up when the add-on's next

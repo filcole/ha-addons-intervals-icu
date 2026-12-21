@@ -198,3 +198,137 @@ def test_version_from_config():
     cfg = Path(__file__).resolve().parents[2] / "trainerroad_dropbox_intervals" / "config.yaml"
     expected = next(line for line in cfg.read_text().splitlines() if line.startswith("version:"))
     assert sync.version() == expected.split(":", 1)[1].strip().strip('"')
+
+
+RIDE = {
+    "id": "i1",
+    "name": "Ramp Test",
+    "source": "UPLOAD",
+    "start_date_local": "2026-01-05T20:00:00",
+    "moving_time": 1560,
+    "stream_types": ["time", "watts"],
+}
+COPY = {"id": "123", "source": "STRAVA", "start_date_local": "2026-01-05T20:00:20"}
+
+
+class StravaIntervals(FakeIntervals):
+    def __init__(self, *activities, comments=(), delete_error=None):
+        super().__init__()
+        self.acts = {a["id"]: a for a in activities}
+        self.comments = list(comments)
+        self.delete_error = delete_error
+        self.deleted = []
+        self.calls = 0
+
+    def activities(self, oldest, newest):
+        self.calls += 1
+        return list(self.acts.values())
+
+    def activity(self, aid):
+        self.calls += 1
+        if aid not in self.acts:
+            resp = sync.requests.Response()
+            resp.status_code = 404
+            raise sync.requests.HTTPError(response=resp)
+        return self.acts[aid]
+
+    def messages(self, aid):
+        return self.comments
+
+    def delete(self, aid):
+        if self.delete_error:
+            raise self.delete_error
+        self.deleted.append(aid)
+        del self.acts[aid]
+
+
+def strava_setup(tmp_path, monkeypatch, icu, mode="delete"):
+    """Upload one ride, then return a function that runs a Strava check, and the notifications sent."""
+    c = cfg(tmp_path)
+    c.strava_copy = mode
+    sync.sync_once(c, FakeDropbox([entry("id:1", "ramp.fit", 0)]), icu, sync.State(c.state_file))
+    sent = []
+    monkeypatch.setattr(sync, "notify", lambda *a: sent.append(a))
+    return lambda: sync.check_strava(c, icu, sync.State(c.state_file)), sent, c
+
+
+def test_strava_copy_arriving_later_is_deleted(tmp_path, monkeypatch):
+    other = {**COPY, "id": "124", "start_date_local": "2026-01-05T20:40:00"}
+    coros = {**COPY, "id": "i5", "source": "COROS"}
+    icu = StravaIntervals(RIDE, other, coros)
+    check, sent, _ = strava_setup(tmp_path, monkeypatch, icu)
+    check()
+    assert icu.deleted == []
+    icu.acts["123"] = COPY
+    check()
+    assert icu.deleted == ["123"] and set(icu.acts) == {"i1", "124", "i5"} and sent == []
+    icu.acts["123"] = COPY  # Strava sends it again: tell the user rather than loop
+    check()
+    check()
+    assert icu.deleted == ["123"] and len(sent) == 1
+
+
+def test_notify_mode_reports_once_and_deletes_nothing(tmp_path, monkeypatch):
+    icu = StravaIntervals(RIDE, COPY)
+    check, sent, _ = strava_setup(tmp_path, monkeypatch, icu, mode="notify")
+    check()
+    check()
+    assert icu.deleted == [] and len(sent) == 1
+
+
+def test_strava_copy_kept_until_upload_has_power(tmp_path, monkeypatch):
+    icu = StravaIntervals({**RIDE, "stream_types": []}, COPY)
+    check, sent, _ = strava_setup(tmp_path, monkeypatch, icu)
+    check()
+    assert icu.deleted == [] and sent == []
+    icu.acts["i1"] = RIDE
+    check()
+    assert icu.deleted == ["123"]
+
+
+def test_strava_copy_kept_if_uploaded_ride_is_gone(tmp_path, monkeypatch):
+    icu = StravaIntervals(COPY)
+    check, sent, c = strava_setup(tmp_path, monkeypatch, icu)
+    check()
+    assert icu.deleted == [] and sent == []
+    assert sync.strava_check_delay(c, sync.State(c.state_file)) is None
+
+
+def test_strava_copy_with_comments_or_rpe_is_kept(tmp_path, monkeypatch):
+    for n, icu in enumerate(
+        [StravaIntervals(RIDE, COPY, comments=["hi"]), StravaIntervals(RIDE, {**COPY, "icu_rpe": 7})]
+    ):
+        check, sent, _ = strava_setup(tmp_path / str(n), monkeypatch, icu)
+        check()
+        assert icu.deleted == [] and len(sent) == 1
+
+
+def test_refused_delete_gives_up_and_notifies(tmp_path, monkeypatch):
+    icu = StravaIntervals(RIDE, COPY, delete_error=sync.requests.HTTPError("403"))
+    check, sent, _ = strava_setup(tmp_path, monkeypatch, icu)
+    for _ in range(sync.MAX_ATTEMPTS + 2):
+        check()
+    assert len(sent) == 1
+
+
+def test_strava_checks_slow_down_then_stop(tmp_path, monkeypatch):
+    icu = StravaIntervals(RIDE)
+    _, _, c = strava_setup(tmp_path, monkeypatch, icu)
+    now = datetime.now(UTC)
+    for hours, expected in ((0, sync.STRAVA_CHECK_FAST), (4, sync.STRAVA_CHECK_SLOW), (49, None)):
+        monkeypatch.setattr(sync, "_now", lambda h=hours: now + timedelta(hours=h))
+        assert sync.strava_check_delay(c, sync.State(c.state_file)) == expected
+    icu.calls = 0
+    sync.check_strava(c, icu, sync.State(c.state_file))
+    assert icu.calls == 0
+
+
+def test_watch_shortens_longpoll_for_strava_check(tmp_path):
+    class Dbx(WatchDropbox):
+        def longpoll(self, cursor, timeout):
+            self.timeout = timeout
+            return super().longpoll(cursor, timeout)
+
+    dbx = Dbx([{"changes": False}])
+    sync.watch(cfg(tmp_path), dbx, lambda: True, lambda: 120, max_loops=2)
+    assert dbx.timeout == 120
