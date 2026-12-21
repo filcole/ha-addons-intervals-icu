@@ -26,13 +26,15 @@ The upload usually beats Strava, so intervals.icu ends up with the ride twice.
 intervals.icu cannot take a file onto a Strava activity, so the TrainerRoad upload,
 which has the full data, is the copy to keep.
 
-For `strava_watch_hours` after an upload the add-on asks intervals.icu whether a
-Strava activity with the same start (within a minute) has arrived: every 5 minutes
-for 3 hours, then every 30 minutes. `strava_copy` decides what happens then:
+The add-on asks intervals.icu whether a Strava activity with the same start (within a
+minute) has arrived 15 minutes, 1 hour, 6 hours and 24 hours after an upload, and stops
+as soon as one is found. There is no other polling of intervals.icu: with no recent
+upload it makes no requests at all. A Strava copy arriving after 24 hours is not noticed.
+`strava_copy` decides what happens then:
 
 - `delete` (default): the Strava copy is deleted from intervals.icu, never from Strava. This waits
-  until the upload is there with its power data. A copy with an RPE, feel or comments, or
-  one that comes back after being deleted, is left alone and you are notified.
+  until the upload is there with its power data. A copy with an RPE, feel or comments is left
+  alone and you are notified.
 - `notify`: Home Assistant shows a notification and nothing is deleted.
 - `off`: no checks.
 
@@ -73,7 +75,6 @@ for 3 hours, then every 30 minutes. `strava_copy` decides what happens then:
 | `backfill_days` | `7` | first run only |
 | `realtime` | `true` | watch Dropbox for changes; `false` = poll only |
 | `strava_copy` | `delete` | `delete`, `notify` or `off`: see [Strava copies](#strava-copies) |
-| `strava_watch_hours` | `48` | how long after an upload to look for the Strava copy |
 | `log_level` | `INFO` | |
 
 ### Alternative: local install

@@ -19,7 +19,6 @@ options:
   backfill_days: 7
   realtime: true
   strava_copy: delete
-  strava_watch_hours: 48
   log_level: INFO
 schema:
   intervals_athlete_id: str
@@ -32,5 +31,4 @@ schema:
   backfill_days: int(0,)
   realtime: bool
   strava_copy: list(delete|notify|off)
-  strava_watch_hours: float(0,)
   log_level: list(DEBUG|INFO|WARNING|ERROR)

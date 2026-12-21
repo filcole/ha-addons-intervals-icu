@@ -10,7 +10,7 @@ Dropbox webhook handler later.
 
 intervals.icu often gets the same ride from Strava a little later. It cannot take
 a file onto a Strava activity, so the uploaded ride is the copy worth keeping:
-check_strava() watches for the Strava copy for a while after each upload and
+check_strava() looks for the Strava copy a few times after each upload and
 deletes it from intervals.icu, or only reports it if strava_copy is "notify".
 """
 
@@ -49,9 +49,9 @@ MAX_ATTEMPTS = 5
 TIMEOUT = 60
 
 STRAVA_START_TOLERANCE = timedelta(seconds=60)  # both copies come from one recording
-STRAVA_CHECK_FAST = 300  # seconds between checks in the first hours after an upload...
-STRAVA_CHECK_SLOW = 1800  # ...and after that
-STRAVA_FAST_WINDOW = timedelta(hours=3)
+# When to look for a ride's Strava copy, counted from its upload. One-off checks, not polling:
+# intervals.icu has no push for Strava activities, and asks API users not to poll.
+STRAVA_CHECKS = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=6), timedelta(hours=24))
 
 
 # --------------------------------------------------------------------------
@@ -71,7 +71,6 @@ class Config:
     backfill_days: int = 7
     realtime: bool = True
     strava_copy: str = "delete"  # delete, notify or off
-    strava_watch_hours: float = 48.0
     state_file: str = "/data/state.json"
     log_level: str = "INFO"
 
@@ -93,7 +92,6 @@ class Config:
             "backfill_days": "BACKFILL_DAYS",
             "realtime": "REALTIME",
             "strava_copy": "STRAVA_COPY",
-            "strava_watch_hours": "STRAVA_WATCH_HOURS",
             "state_file": "STATE_FILE",
             "log_level": "LOG_LEVEL",
         }
@@ -118,7 +116,6 @@ class Config:
         cfg.backfill_days = int(cfg.backfill_days)
         if isinstance(cfg.realtime, str):
             cfg.realtime = cfg.realtime.strip().lower() in ("1", "true", "yes", "on")
-        cfg.strava_watch_hours = float(cfg.strava_watch_hours)
         cfg.strava_copy = str(cfg.strava_copy).strip().lower()
         if cfg.strava_copy not in ("notify", "delete", "off"):
             raise SystemExit(f"strava_copy must be notify, delete or off, not {cfg.strava_copy!r}")
@@ -487,27 +484,22 @@ def _uploaded_id(rec: dict[str, Any]) -> str | None:
     return aid if aid.startswith("i") else None
 
 
-def _watched(cfg: Config, state: State) -> list[tuple[str, dict[str, Any], datetime]]:
-    """(activity id, state record, upload time) of the rides still being watched."""
+def _due_checks(cfg: Config, state: State) -> list[tuple[str, dict[str, Any], int]]:
+    """(activity id, state record, checks used up by this one) of the rides with a check due now.
+
+    Works from the state file alone: no request is made unless a check is due. Checks missed while
+    the add-on was stopped are rolled into one."""
     if cfg.strava_copy == "off":
         return []
     out = []
     for rec in state.files.values():
-        aid = _uploaded_id(rec)
-        # Rides uploaded before 0.4.0 have no uploaded_at; nothing has touched updated_at since.
-        at = _parse_time(rec.get("uploaded_at") or rec.get("updated_at"))
-        if aid and at and not rec.get("strava_done") and _now() - at < timedelta(hours=cfg.strava_watch_hours):
-            out.append((aid, rec, at))
+        aid, at = _uploaded_id(rec), _parse_time(rec.get("uploaded_at"))
+        if not aid or not at or rec.get("strava_done"):
+            continue
+        passed = sum(_now() - at >= delay for delay in STRAVA_CHECKS)
+        if passed > int(rec.get("strava_checks", 0)):
+            out.append((aid, rec, passed))
     return out
-
-
-def strava_check_delay(cfg: Config, state: State) -> int | None:
-    """Seconds to leave between checks for Strava copies, or None if no ride is being watched."""
-    watched = _watched(cfg, state)
-    if not watched:
-        return None
-    newest = max(at for _, _, at in watched)
-    return STRAVA_CHECK_FAST if _now() - newest < STRAVA_FAST_WINDOW else STRAVA_CHECK_SLOW
 
 
 def _start(a: dict[str, Any]) -> datetime | None:
@@ -539,76 +531,72 @@ def _keep_reason(intervals: Intervals, copy_id: str) -> str | None:
 
 
 def check_strava(cfg: Config, intervals: Intervals, state: State) -> None:
-    """Look for Strava copies of recently uploaded rides, and report or delete them.
+    """Do the Strava checks that are due: find copies of uploaded rides, and delete or report them.
 
     A copy is a Strava activity starting within STRAVA_START_TOLERANCE of the ride. Nothing but
     such a copy is ever deleted, and only while the uploaded ride is in intervals.icu with its data.
     """
-    watched = _watched(cfg, state)
-    if not watched:
-        return
-    # Rides can reach Dropbox days after they were ridden, so look up each one's own day.
-    by_day: dict[date, list[dict[str, Any]]] = {}
-    for aid, rec, _ in watched:
+    for aid, rec, passed in _due_checks(cfg, state):
+        rec["strava_checks"] = passed
         try:
-            ride = intervals.activity(aid)
-            start = _start(ride)
-            if start is None:
-                continue
-            day = start.date()
-            if day not in by_day:
-                by_day[day] = intervals.activities(day - timedelta(days=1), day + timedelta(days=1))
-            copies = [
-                a
-                for a in by_day[day]
-                if _is_strava(a) and (t := _start(a)) and abs(t - start) <= STRAVA_START_TOLERANCE
-            ]
-            for copy in copies:
-                _handle_copy(cfg, intervals, rec, ride, str(copy["id"]))
-        except requests.HTTPError as exc:
-            if exc.response is not None and exc.response.status_code == 404:
-                log.info("Ride %s is no longer in intervals.icu; not watching for its Strava copy", aid)
-                rec["strava_done"] = "ride gone"
-            else:
-                log.warning("Could not check for a Strava copy of %s: %s", aid, exc)
+            _check_ride(cfg, intervals, aid, rec, last=passed == len(STRAVA_CHECKS))
         except requests.RequestException as exc:
             log.warning("Could not check for a Strava copy of %s: %s", aid, exc)
         state.save()
 
 
-def _handle_copy(cfg: Config, intervals: Intervals, rec: dict[str, Any], ride: dict[str, Any], copy_id: str) -> None:
-    label = f'"{ride.get("name") or "TrainerRoad ride"}" ({ride["id"]})'
+def _check_ride(cfg: Config, intervals: Intervals, aid: str, rec: dict[str, Any], last: bool) -> None:
+    if not rec.get("start_local"):  # rides can reach Dropbox days later, so ask when it was ridden
+        rec["start_local"] = intervals.activity(aid).get("start_date_local")
+    start = _start({"start_date_local": rec["start_local"]})
+    if start is None:
+        return
+    listed = intervals.activities(start.date() - timedelta(days=1), start.date() + timedelta(days=1))
+    ride = next((a for a in listed if str(a.get("id")) == aid), None)
+    if ride is None:
+        log.info("Ride %s is no longer in intervals.icu; not looking for its Strava copy", aid)
+        rec["strava_done"] = "ride gone"
+        return
+    copies = [
+        str(a["id"]) for a in listed if _is_strava(a) and (t := _start(a)) and abs(t - start) <= STRAVA_START_TOLERANCE
+    ]
+    if not copies:
+        log.info("No Strava copy of %s%s", aid, "; not checking again" if last else " yet")
+        return
+    label = f'"{ride.get("name") or "TrainerRoad ride"}" ({aid})'
+    handled = [_handle_copy(cfg, intervals, ride, label, copy_id, last) for copy_id in copies]
+    if all(handled):
+        rec["strava_done"] = f"found {', '.join(copies)}"
+
+
+def _handle_copy(cfg: Config, intervals: Intervals, ride: dict[str, Any], label: str, copy_id: str, last: bool) -> bool:
+    """Delete or report one Strava copy. False if it should be tried again at the next check."""
+    why: str | None = "strava_copy is set to notify"
     if cfg.strava_copy == "delete":
+        retry = False
         if not _has_ride_data(ride):
-            log.info("Strava copy %s of %s found, but the ride has no power data yet; waiting", copy_id, label)
-            return
-        if copy_id in rec.get("strava_deleted", []):
-            why = "it came back after being deleted"
+            why, retry = "the uploaded ride has no power data", True
         else:
-            tries = rec["strava_tries"] = int(rec.get("strava_tries", 0)) + 1
             try:
-                reason = _keep_reason(intervals, copy_id)
-                if reason is None:
+                why = _keep_reason(intervals, copy_id)
+                if why is None:
                     intervals.delete(copy_id)
-                    rec.setdefault("strava_deleted", []).append(copy_id)
                     log.info("Deleted Strava copy %s of %s from intervals.icu", copy_id, label)
-                    return  # keep watching, in case Strava sends it again
-                why = reason
+                    return True
             except requests.RequestException as exc:
-                log.warning("Could not delete Strava copy %s of %s (try %d): %s", copy_id, label, tries, exc)
-                if tries < MAX_ATTEMPTS:
-                    return
-                why = "intervals.icu would not let the add-on check or delete it"
-    else:
-        why = "strava_copy is set to notify"
+                log.warning("Could not delete Strava copy %s of %s: %s", copy_id, label, exc)
+                why, retry = "intervals.icu would not let the add-on check or delete it", True
+        if retry and not last:
+            log.info("Strava copy %s of %s left for the next check: %s", copy_id, label, why)
+            return False
     log.warning("Strava copy %s of %s is a duplicate; left in place because %s", copy_id, label, why)
     notify(
         "TrainerRoad sync: duplicate ride",
         f"{label} also arrived from Strava as {copy_id}. It was left in place because {why}. "
-        "Delete the Strava one in intervals.icu; the TrainerRoad one has the full data.",
-        f"trainerroad_dup_{ride['id']}",
+        "Delete whichever you don't want in intervals.icu.",
+        f"trainerroad_dup_{copy_id}",
     )
-    rec["strava_done"] = f"reported {copy_id}"
+    return True
 
 
 def version() -> str:
@@ -651,23 +639,11 @@ def main(argv: Iterable[str] | None = None) -> int:
             log.exception("Sync pass failed; will retry")
             return False
 
-    last_check = 0.0
-
-    def run_strava_check() -> int | None:
-        """Check for Strava copies if one is due. Returns seconds until the next, None if none is needed."""
-        nonlocal last_check
+    def run_strava_check() -> None:
         try:
-            state = State(cfg.state_file)
-            delay = strava_check_delay(cfg, state)
-            if delay is None:
-                return None
-            if time.time() - last_check >= delay:
-                last_check = time.time()
-                check_strava(cfg, intervals, state)
-            return max(1, int(last_check + delay - time.time()))
+            check_strava(cfg, intervals, State(cfg.state_file))
         except Exception:
-            log.exception("Strava check failed; will retry")
-            return STRAVA_CHECK_FAST
+            log.exception("Strava check failed")
 
     if args.dry_run:
         return 0 if run_sync() else 1
@@ -684,7 +660,8 @@ def main(argv: Iterable[str] | None = None) -> int:
             log.info("Sleeping %.1f hours", cfg.poll_interval_hours)
             wake = time.time() + cfg.poll_interval_hours * 3600
             while (left := wake - time.time()) > 0:
-                time.sleep(min(left, run_strava_check() or left))
+                time.sleep(min(left, LONGPOLL_MAX_SECONDS))
+                run_strava_check()
     return 0
 
 
@@ -692,7 +669,7 @@ def watch(
     cfg: Config,
     dropbox: Dropbox,
     run_sync: Callable[[], bool],
-    strava_check: Callable[[], int | None] = lambda: None,
+    strava_check: Callable[[], None] = lambda: None,
     settle_seconds: int = 10,
     max_loops: int | None = None,
 ) -> None:
@@ -700,8 +677,8 @@ def watch(
 
     Uses Dropbox long-polling, so no inbound connection or public URL is needed.
     The cursor is taken *before* each sync so changes made during a sync are
-    picked up on the next round. strava_check runs between long-polls and says
-    how soon it wants to run again (None: whenever).
+    picked up on the next round. strava_check runs between long-polls (at least every
+    LONGPOLL_MAX_SECONDS) and only contacts intervals.icu when a ride has a check due.
     """
     interval = cfg.poll_interval_hours * 3600
     cursor: str | None = None
@@ -718,8 +695,8 @@ def watch(
                 continue
             if cursor is None:
                 cursor = dropbox.latest_cursor(cfg.dropbox_folder)
-            wait = min(int(next_full - time.time()), strava_check() or LONGPOLL_MAX_SECONDS)
-            res = dropbox.longpoll(cursor, wait)
+            strava_check()
+            res = dropbox.longpoll(cursor, int(next_full - time.time()))
             if res.get("changes"):
                 log.info("Dropbox change detected; syncing in %ds", settle_seconds)
                 time.sleep(settle_seconds)
