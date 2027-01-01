@@ -3,8 +3,8 @@
 -r myzone_intervals_sync/requirements.txt
 -r trainerroad_dropbox_intervals/app/requirements.txt
 pytest==9.2.0
-ruff==0.17.7
-mypy==2.4.1
-PyYAML==6.0.4
-types-PyYAML==6.0.12.20261206
+ruff==0.17.8
+mypy==2.5.0
+PyYAML==6.0.5
+types-PyYAML==6.0.12.20261226
 types-requests==2.33.0.20261030
