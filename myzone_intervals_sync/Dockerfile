@@ -1,5 +1,5 @@
 # Playwright's image ships Chromium and its system libraries for amd64 and arm64.
-FROM mcr.microsoft.com/playwright/python:v1.66.0-noble
+FROM mcr.microsoft.com/playwright/python:v1.66.1-noble
 
 LABEL \
   org.opencontainers.image.title="Myzone to intervals.icu sync" \
